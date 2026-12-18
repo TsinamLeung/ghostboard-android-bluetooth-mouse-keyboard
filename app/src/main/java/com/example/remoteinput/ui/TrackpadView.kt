@@ -67,7 +67,7 @@ class TrackpadView @JvmOverloads constructor(
     var scrollSpeed: Float = 1.0f
     var naturalScroll: Boolean = true
     var momentumScroll: Boolean = true
-    var hapticFeedbackEnabled: Boolean = true
+    var hapticsEnabled: Boolean = true
     var magicPadMode: Boolean = true
     var threeFingerGestures: Boolean = true
 
@@ -223,7 +223,7 @@ class TrackpadView @JvmOverloads constructor(
     private val cornerRadius = 12f * density
 
     private fun triggerHaptic(constant: Int) {
-        if (hapticFeedbackEnabled) {
+        if (hapticsEnabled) {
             performHapticFeedback(constant)
         }
     }

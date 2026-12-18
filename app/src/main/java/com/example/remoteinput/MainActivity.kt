@@ -135,7 +135,7 @@ class MainActivity : AppCompatActivity() {
         trackpadView.scrollSpeed = settings.scrollSpeed
         trackpadView.naturalScroll = settings.naturalScroll
         trackpadView.momentumScroll = settings.momentumScroll
-        trackpadView.hapticFeedbackEnabled = settings.hapticFeedback
+        trackpadView.hapticsEnabled = settings.hapticFeedback
         trackpadView.threeFingerGestures = settings.threeFingerGestures
         trackpadView.magicPadMode = isPortrait || (settings.magicPadMode && !keyboardFullscreen)
         trackpadView.invalidate()
