@@ -19,7 +19,9 @@ class SettingsDialog(
     private val onDisconnect: () -> Unit,
     private val onThemeChanged: (AppTheme) -> Unit,
     private val onTrackpadPositionChanged: (Boolean) -> Unit,
-    private val onOrientationChanged: (Boolean) -> Unit // true = portrait
+    private val onOrientationChanged: (Boolean) -> Unit,
+    private val onMagicPadModeChanged: (Boolean) -> Unit,
+    private val onGestureSettingsChanged: () -> Unit
 ) : Dialog(context) {
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -63,23 +65,76 @@ class SettingsDialog(
         container.addView(makeSectionLabel("CONNECTION", theme))
 
         if (isConnected) {
-            container.addView(makeButton("Disconnect", theme.accent, theme) {
+            container.addView(makeButton("Disconnect", theme.accent) {
                 onDisconnect()
                 dismiss()
             })
         } else {
-            container.addView(makeButton("Connect", theme.accent, theme) {
+            container.addView(makeButton("Connect", theme.accent) {
                 onConnect()
                 dismiss()
             })
         }
 
-        container.addView(makeDivider(theme))
+        container.addView(makeDivider())
+
+        // --- Lab: Magic Pad section ---
+        container.addView(makeSectionLabel("LAB · MAGIC PAD", theme))
+
+        container.addView(makeToggleRow(
+            "Fullscreen Magic Pad (Landscape)",
+            "Use full landscape screen like a Mac Magic Trackpad",
+            settings.magicPadMode,
+            theme
+        ) { checked ->
+            settings.magicPadMode = checked
+            onMagicPadModeChanged(checked)
+        })
+
+        container.addView(makeToggleRow(
+            "3-Finger macOS Gestures",
+            "Swipe up/down for Mission Control & Exposé, left/right for Spaces",
+            settings.threeFingerGestures,
+            theme
+        ) { checked ->
+            settings.threeFingerGestures = checked
+            onGestureSettingsChanged()
+        })
+
+        container.addView(makeDivider())
+
+        // --- Touchpad Gestures section ---
+        container.addView(makeSectionLabel("TOUCHPAD GESTURES", theme))
+
+        container.addView(makeToggleRow(
+            "Natural scrolling",
+            "Two-finger drag moves content in finger direction (macOS style)",
+            settings.naturalScroll,
+            theme
+        ) { checked ->
+            settings.naturalScroll = checked
+            onGestureSettingsChanged()
+        })
+
+        container.addView(makeToggleRow(
+            "Pinch zoom via Ctrl + Scroll",
+            "Off: Cmd + / Cmd - (Safari, Chrome, Preview). On: Ctrl + Scroll (Accessibility Zoom, Figma)",
+            settings.zoomMethod == SettingsManager.ZOOM_CTRL_SCROLL,
+            theme
+        ) { checked ->
+            settings.zoomMethod = if (checked) {
+                SettingsManager.ZOOM_CTRL_SCROLL
+            } else {
+                SettingsManager.ZOOM_CMD_KEYS
+            }
+            onGestureSettingsChanged()
+        })
+
+        container.addView(makeDivider())
 
         // --- Theme section ---
         container.addView(makeSectionLabel("THEME", theme))
 
-        // Horizontal scroll for theme swatches
         val themeScroll = HorizontalScrollView(context).apply {
             layoutParams = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
@@ -158,12 +213,11 @@ class SettingsDialog(
         themeScroll.addView(themeRow)
         container.addView(themeScroll)
 
-        container.addView(makeDivider(theme))
+        container.addView(makeDivider())
 
         // --- Layout section ---
         container.addView(makeSectionLabel("LAYOUT", theme))
 
-        // Orientation toggle
         container.addView(makeToggleRow(
             "Portrait mode",
             "Switch between portrait and landscape orientation",
@@ -173,10 +227,9 @@ class SettingsDialog(
             onOrientationChanged(checked)
         })
 
-        // Trackpad position toggle
         container.addView(makeToggleRow(
             "Trackpad on left",
-            "Place trackpad on the left side in landscape mode",
+            "Place trackpad on the left side in split landscape mode",
             settings.trackpadOnLeft,
             theme
         ) { checked ->
@@ -184,20 +237,18 @@ class SettingsDialog(
             onTrackpadPositionChanged(checked)
         })
 
-        container.addView(makeDivider(theme))
+        container.addView(makeDivider())
 
-        // Close button
-        container.addView(makeButton("Close", theme.textSecondary, theme) {
+        container.addView(makeButton("Close", theme.textSecondary) {
             dismiss()
         })
 
         scrollView.addView(container)
         setContentView(scrollView)
 
-        // Style the dialog window
         window?.apply {
             setLayout(
-                (context.resources.displayMetrics.widthPixels * 0.80).toInt(),
+                (context.resources.displayMetrics.widthPixels * 0.85).toInt(),
                 WindowManager.LayoutParams.WRAP_CONTENT
             )
             setBackgroundDrawableResource(android.R.color.transparent)
@@ -219,7 +270,7 @@ class SettingsDialog(
         }
     }
 
-    private fun makeDivider(theme: AppTheme): android.view.View {
+    private fun makeDivider(): android.view.View {
         return android.view.View(context).apply {
             layoutParams = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, dp(1)
@@ -231,7 +282,7 @@ class SettingsDialog(
         }
     }
 
-    private fun makeButton(text: String, color: Int, theme: AppTheme, onClick: () -> Unit): Button {
+    private fun makeButton(text: String, color: Int, onClick: () -> Unit): Button {
         return Button(context).apply {
             this.text = text
             textSize = 14f

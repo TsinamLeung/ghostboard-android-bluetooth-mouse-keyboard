@@ -45,9 +45,11 @@ class MainActivity : AppCompatActivity() {
     private lateinit var keyboardView: CompactKeyboardView
     private lateinit var statusText: TextView
     private lateinit var statusDot: View
+    private lateinit var magicPadButton: Button
     private lateinit var fullscreenKbButton: Button
     private lateinit var settingsButton: Button
     private lateinit var exitButton: Button
+    private lateinit var mouseButtons: LinearLayout
     private lateinit var leftClickButton: View
     private lateinit var rightClickButton: View
     private lateinit var trackpadContainer: FrameLayout
@@ -73,11 +75,13 @@ class MainActivity : AppCompatActivity() {
         statusBar = findViewById(R.id.statusBar)
         statusText = findViewById(R.id.statusText)
         statusDot = findViewById(R.id.statusDot)
+        magicPadButton = findViewById(R.id.magicPadButton)
         fullscreenKbButton = findViewById(R.id.fullscreenKbButton)
         settingsButton = findViewById(R.id.settingsButton)
         exitButton = findViewById(R.id.exitButton)
         trackpadView = findViewById(R.id.trackpadView)
         keyboardView = findViewById(R.id.keyboardView)
+        mouseButtons = findViewById(R.id.mouseButtons)
         leftClickButton = findViewById(R.id.leftClickButton)
         rightClickButton = findViewById(R.id.rightClickButton)
         trackpadContainer = findViewById(R.id.trackpadContainer)
@@ -90,6 +94,7 @@ class MainActivity : AppCompatActivity() {
         setupTrackpad()
         setupKeyboard()
         setupMouseButtons()
+        setupMagicPadButton()
         setupFullscreenKbButton()
         setupSettingsButton()
         setupExitButton()
@@ -97,6 +102,7 @@ class MainActivity : AppCompatActivity() {
 
         // Detect initial orientation
         isPortrait = resources.configuration.orientation == Configuration.ORIENTATION_PORTRAIT
+        syncTrackpadSettings()
         applyOrientationLayout()
         applyTheme(settings.currentTheme)
 
@@ -121,40 +127,69 @@ class MainActivity : AppCompatActivity() {
         applyOrientationLayout()
     }
 
+    private fun syncTrackpadSettings() {
+        trackpadView.sensitivity = settings.sensitivity
+        trackpadView.naturalScroll = settings.naturalScroll
+        trackpadView.threeFingerGestures = settings.threeFingerGestures
+        trackpadView.magicPadMode = isPortrait || (settings.magicPadMode && !keyboardFullscreen)
+        trackpadView.invalidate()
+    }
+
     private fun applyOrientationLayout() {
         if (isPortrait) {
             // Portrait: hide custom keyboard, show trackpad full-width
             keyboardView.visibility = View.GONE
             trackpadContainer.visibility = View.VISIBLE
+            mouseButtons.visibility = View.VISIBLE
             mainContent.orientation = LinearLayout.VERTICAL
 
             val tpParams = trackpadContainer.layoutParams as LinearLayout.LayoutParams
             tpParams.width = LinearLayout.LayoutParams.MATCH_PARENT
             tpParams.height = 0
             tpParams.weight = 1f
+            tpParams.marginStart = 0
+            tpParams.marginEnd = 0
             trackpadContainer.layoutParams = tpParams
 
             // Update buttons
             keyboardFullscreen = false
             softKeyboardShowing = false
 
+            magicPadButton.visibility = View.GONE
             fullscreenKbButton.visibility = View.VISIBLE
             fullscreenKbButton.text = "KB"
         } else {
-            // Landscape: restore split view
+            // Landscape: either Lab Fullscreen Magic Pad or Split View
             hideSoftKeyboard()
-            keyboardView.visibility = View.VISIBLE
-            trackpadContainer.visibility = View.VISIBLE
             mainContent.orientation = LinearLayout.HORIZONTAL
-
-            applyTrackpadPosition()
-
-            // Update buttons
-            fullscreenKbButton.visibility = View.VISIBLE
-            fullscreenKbButton.text = "KB"
             keyboardFullscreen = false
             softKeyboardShowing = false
+
+            magicPadButton.visibility = View.VISIBLE
+            fullscreenKbButton.visibility = View.VISIBLE
+            fullscreenKbButton.text = "KB"
+
+            if (settings.magicPadMode) {
+                keyboardView.visibility = View.GONE
+                trackpadContainer.visibility = View.VISIBLE
+                mouseButtons.visibility = View.GONE
+                val tpParams = trackpadContainer.layoutParams as LinearLayout.LayoutParams
+                tpParams.width = 0
+                tpParams.height = LinearLayout.LayoutParams.MATCH_PARENT
+                tpParams.weight = 1f
+                tpParams.marginStart = 0
+                tpParams.marginEnd = 0
+                trackpadContainer.layoutParams = tpParams
+                magicPadButton.text = "SPLIT"
+            } else {
+                keyboardView.visibility = View.VISIBLE
+                trackpadContainer.visibility = View.VISIBLE
+                mouseButtons.visibility = View.VISIBLE
+                applyTrackpadPosition()
+                magicPadButton.text = "PAD"
+            }
         }
+        syncTrackpadSettings()
     }
 
     private fun applyTrackpadPosition() {
@@ -210,6 +245,7 @@ class MainActivity : AppCompatActivity() {
         statusText.setTextColor(theme.textSecondary)
 
         // Apply to buttons
+        magicPadButton.setTextColor(theme.accent)
         fullscreenKbButton.setTextColor(theme.accent)
         settingsButton.setTextColor(theme.accent)
         exitButton.setTextColor(theme.textSecondary)
@@ -355,6 +391,23 @@ class MainActivity : AppCompatActivity() {
             override fun onScroll(amount: Int) {
                 hidManager.sendScroll(amount)
             }
+
+            override fun onPinchZoom(zoomIn: Boolean) {
+                val useCtrlScroll = settings.zoomMethod == SettingsManager.ZOOM_CTRL_SCROLL
+                hidManager.sendPinchZoom(zoomIn, useCtrlScroll)
+            }
+
+            override fun onDragStart() {
+                hidManager.sendMouseButton(1, true)
+            }
+
+            override fun onDragEnd() {
+                hidManager.sendMouseButton(1, false)
+            }
+
+            override fun onThreeFingerSwipe(direction: String) {
+                hidManager.sendThreeFingerSwipe(direction)
+            }
         }
     }
 
@@ -407,29 +460,40 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    private fun setupMagicPadButton() {
+        magicPadButton.setOnClickListener {
+            if (!isPortrait) {
+                settings.magicPadMode = !settings.magicPadMode
+                applyOrientationLayout()
+            }
+        }
+    }
+
     private fun setupFullscreenKbButton() {
         fullscreenKbButton.setOnClickListener {
             if (isPortrait) {
                 toggleSoftKeyboard()
             } else {
-                // In landscape: toggle fullscreen keyboard vs split view
+                // In landscape: toggle fullscreen keyboard vs Magic Pad / split view
                 keyboardFullscreen = !keyboardFullscreen
 
                 val kbParams = keyboardView.layoutParams as LinearLayout.LayoutParams
-                val tpParams = trackpadContainer.layoutParams as LinearLayout.LayoutParams
 
                 if (keyboardFullscreen) {
+                    keyboardView.visibility = View.VISIBLE
+                    kbParams.width = 0
+                    kbParams.height = LinearLayout.LayoutParams.MATCH_PARENT
                     kbParams.weight = 1f
+                    kbParams.marginStart = 0
                     kbParams.marginEnd = 0
+                    keyboardView.layoutParams = kbParams
                     trackpadContainer.visibility = View.GONE
-                    fullscreenKbButton.text = "TP"
+                    magicPadButton.visibility = View.GONE
+                    fullscreenKbButton.text = if (settings.magicPadMode) "PAD" else "TP"
                 } else {
-                    trackpadContainer.visibility = View.VISIBLE
-                    applyTrackpadPosition()
-                    fullscreenKbButton.text = "KB"
+                    applyOrientationLayout()
                 }
-
-                keyboardView.layoutParams = kbParams
+                syncTrackpadSettings()
             }
         }
     }
@@ -451,7 +515,7 @@ class MainActivity : AppCompatActivity() {
                     applyTheme(theme)
                 },
                 onTrackpadPositionChanged = { _ ->
-                    if (!isPortrait) {
+                    if (!isPortrait && !settings.magicPadMode) {
                         applyTrackpadPosition()
                     }
                 },
@@ -463,6 +527,14 @@ class MainActivity : AppCompatActivity() {
                     } else {
                         requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE
                     }
+                },
+                onMagicPadModeChanged = { _ ->
+                    if (!isPortrait) {
+                        applyOrientationLayout()
+                    }
+                },
+                onGestureSettingsChanged = {
+                    syncTrackpadSettings()
                 }
             )
             dialog.setOnDismissListener { settingsDialog = null }

@@ -456,6 +456,39 @@ class BluetoothHidManager private constructor(private val context: Context) {
         }
     }
 
+    // --- macOS Magic Pad gestures over standard Bluetooth HID ---
+
+    fun sendPinchZoom(zoomIn: Boolean, useCtrlScroll: Boolean = false) {
+        val device = connectedDevice ?: return
+        if (useCtrlScroll) {
+            // Ctrl + Scroll wheel (macOS Accessibility Zoom, Figma, Maps, etc.)
+            sendHandler.post {
+                wakeIfIdle()
+                hidDevice?.sendReport(device, 1, byteArrayOf(0x01, 0, 0, 0, 0, 0, 0, 0))
+                sendMouseReportNow(currentButtons, 0, 0, if (zoomIn) 1 else -1)
+                try { Thread.sleep(40) } catch (_: InterruptedException) {}
+                hidDevice?.sendReport(device, 1, byteArrayOf(0, 0, 0, 0, 0, 0, 0, 0))
+                lastSendTimeMs = System.currentTimeMillis()
+            }
+        } else {
+            // Cmd + '=' / Cmd + '-' (universal macOS zoom in Safari, Chrome, Preview, VS Code)
+            val keyCode = if (zoomIn) 0x2E else 0x2D
+            sendKeyPress(0x08, keyCode)
+        }
+    }
+
+    fun sendThreeFingerSwipe(direction: String) {
+        // Standard macOS Mission Control / Spaces shortcuts: Ctrl + Arrow
+        val keyCode = when (direction) {
+            "up" -> 0x52    // KEY_UP (Mission Control)
+            "down" -> 0x51  // KEY_DOWN (App Exposé)
+            "left" -> 0x4F  // KEY_RIGHT (Next Space)
+            "right" -> 0x50 // KEY_LEFT (Previous Space)
+            else -> return
+        }
+        sendKeyPress(0x01, keyCode)
+    }
+
     // --- Keyboard input ---
 
     fun sendKeyPress(modifier: Int, keyCode: Int) {

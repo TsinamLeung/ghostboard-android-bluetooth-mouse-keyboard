@@ -1,0 +1,104 @@
+@import "tailwindcss";
+
+:root,
+[data-theme="Midnight"] {
+  --gb-bg: #1A1A2E;
+  --gb-surface: #16213E;
+  --gb-trackpad-bg: #0F3460;
+  --gb-trackpad-border: #533483;
+  --gb-key-bg: #2A2A4A;
+  --gb-key-pressed: #533483;
+  --gb-key-text: #E0E0E0;
+  --gb-accent: #7B68EE;
+  --gb-accent-dim: #5A4FCF;
+  --gb-text-secondary: #9E9E9E;
+  --gb-status-connected: #4CAF50;
+  --gb-status-disconnected: #FF5252;
+}
+
+[data-theme="Ocean"] {
+  --gb-bg: #0D1B2A;
+  --gb-surface: #1B2838;
+  --gb-trackpad-bg: #1B3A4B;
+  --gb-trackpad-border: #006D77;
+  --gb-key-bg: #1F3044;
+  --gb-key-pressed: #006D77;
+  --gb-key-text: #E0E0E0;
+  --gb-accent: #00B4D8;
+  --gb-accent-dim: #0096B7;
+  --gb-text-secondary: #8EACBB;
+}
+
+[data-theme="Forest"] {
+  --gb-bg: #1A1F16;
+  --gb-surface: #2D3328;
+  --gb-trackpad-bg: #2E4032;
+  --gb-trackpad-border: #4A7C59;
+  --gb-key-bg: #3A4A3A;
+  --gb-key-pressed: #4A7C59;
+  --gb-key-text: #D8E8D0;
+  --gb-accent: #6BCB77;
+  --gb-accent-dim: #4AA95A;
+  --gb-text-secondary: #8FA888;
+}
+
+[data-theme="Crimson"] {
+  --gb-bg: #1A1012;
+  --gb-surface: #2D1B21;
+  --gb-trackpad-bg: #3D1F28;
+  --gb-trackpad-border: #8B2252;
+  --gb-key-bg: #3A2A30;
+  --gb-key-pressed: #8B2252;
+  --gb-key-text: #E8D0D8;
+  --gb-accent: #E63946;
+  --gb-accent-dim: #C5303D;
+  --gb-text-secondary: #B08890;
+}
+
+[data-theme="Slate"] {
+  --gb-bg: #1E1E1E;
+  --gb-surface: #2D2D2D;
+  --gb-trackpad-bg: #333333;
+  --gb-trackpad-border: #555555;
+  --gb-key-bg: #3C3C3C;
+  --gb-key-pressed: #555555;
+  --gb-key-text: #D4D4D4;
+  --gb-accent: #CCCCCC;
+  --gb-accent-dim: #AAAAAA;
+  --gb-text-secondary: #808080;
+}
+
+[data-theme="AMOLED"] {
+  --gb-bg: #000000;
+  --gb-surface: #0A0A0A;
+  --gb-trackpad-bg: #111111;
+  --gb-trackpad-border: #7B68EE;
+  --gb-key-bg: #1A1A1A;
+  --gb-key-pressed: #533483;
+  --gb-key-text: #FFFFFF;
+  --gb-accent: #7B68EE;
+  --gb-accent-dim: #5A4FCF;
+  --gb-text-secondary: #666666;
+}
+
+html,
+body,
+#root {
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  padding: 0;
+  overflow: hidden;
+  user-select: none;
+  -webkit-user-select: none;
+  font-family: -apple-system, BlinkMacSystemFont, "Roboto", "Segoe UI", sans-serif;
+}
+
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+
+.no-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}
