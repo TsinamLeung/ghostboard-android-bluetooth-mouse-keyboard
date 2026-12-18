@@ -101,6 +101,16 @@ class SettingsDialog(
             onGestureSettingsChanged()
         })
 
+        container.addView(makeToggleRow(
+            "Bottom click buttons",
+            "Keep left/right click bar at bottom (also glides like a trackpad)",
+            settings.showMouseButtons,
+            theme
+        ) { checked ->
+            settings.showMouseButtons = checked
+            onMagicPadModeChanged(settings.magicPadMode)
+        })
+
         container.addView(makeDivider())
 
         // --- Touchpad Gestures section ---

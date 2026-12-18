@@ -8,10 +8,13 @@ import android.content.pm.PackageManager
 import android.content.res.Configuration
 import android.os.Build
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
 import android.text.Editable
 import android.text.TextWatcher
 import android.view.KeyEvent
 import android.view.MotionEvent
+import kotlin.math.hypot
 import android.view.View
 import android.view.WindowInsets
 import android.view.inputmethod.InputMethodManager
@@ -140,7 +143,7 @@ class MainActivity : AppCompatActivity() {
             // Portrait: hide custom keyboard, show trackpad full-width
             keyboardView.visibility = View.GONE
             trackpadContainer.visibility = View.VISIBLE
-            mouseButtons.visibility = View.VISIBLE
+            mouseButtons.visibility = if (settings.showMouseButtons) View.VISIBLE else View.GONE
             mainContent.orientation = LinearLayout.VERTICAL
 
             val tpParams = trackpadContainer.layoutParams as LinearLayout.LayoutParams
@@ -172,7 +175,7 @@ class MainActivity : AppCompatActivity() {
             if (settings.magicPadMode) {
                 keyboardView.visibility = View.GONE
                 trackpadContainer.visibility = View.VISIBLE
-                mouseButtons.visibility = View.GONE
+                mouseButtons.visibility = if (settings.showMouseButtons) View.VISIBLE else View.GONE
                 val tpParams = trackpadContainer.layoutParams as LinearLayout.LayoutParams
                 tpParams.width = 0
                 tpParams.height = LinearLayout.LayoutParams.MATCH_PARENT
@@ -184,7 +187,7 @@ class MainActivity : AppCompatActivity() {
             } else {
                 keyboardView.visibility = View.VISIBLE
                 trackpadContainer.visibility = View.VISIBLE
-                mouseButtons.visibility = View.VISIBLE
+                mouseButtons.visibility = if (settings.showMouseButtons) View.VISIBLE else View.GONE
                 applyTrackpadPosition()
                 magicPadButton.text = "PAD"
             }
@@ -429,30 +432,90 @@ class MainActivity : AppCompatActivity() {
 
     @SuppressLint("ClickableViewAccessibility")
     private fun setupMouseButtons() {
-        leftClickButton.setOnTouchListener { v, event ->
-            val theme = settings.currentTheme
-            when (event.action) {
-                MotionEvent.ACTION_DOWN -> {
-                    hidManager.sendMouseButton(1, true)
-                    v.setBackgroundColor(theme.keyPressed)
-                }
-                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
-                    hidManager.sendMouseButton(1, false)
-                    v.setBackgroundColor(theme.keyBg)
-                }
-            }
-            true
-        }
+        attachClickpadButton(leftClickButton, 1)
+        attachClickpadButton(rightClickButton, 2)
+    }
 
-        rightClickButton.setOnTouchListener { v, event ->
+    @SuppressLint("ClickableViewAccessibility")
+    private fun attachClickpadButton(buttonView: View, buttonBit: Int) {
+        val mainHandler = Handler(Looper.getMainLooper())
+        val moveSlopPx = 10f * resources.displayMetrics.density
+        val holdThresholdMs = 110L
+
+        var startX = 0f
+        var startY = 0f
+        var lastX = 0f
+        var lastY = 0f
+        var accumX = 0f
+        var accumY = 0f
+        var mode = 0 // 0 = pending, 1 = move (trackpad glide), 2 = hold (button held)
+        var holdRunnable: Runnable? = null
+
+        buttonView.setOnTouchListener { v, event ->
             val theme = settings.currentTheme
-            when (event.action) {
+            when (event.actionMasked) {
                 MotionEvent.ACTION_DOWN -> {
-                    hidManager.sendMouseButton(2, true)
+                    startX = event.x
+                    startY = event.y
+                    lastX = event.x
+                    lastY = event.y
+                    accumX = 0f
+                    accumY = 0f
+                    mode = 0
                     v.setBackgroundColor(theme.keyPressed)
+
+                    holdRunnable?.let { mainHandler.removeCallbacks(it) }
+                    val runnable = Runnable {
+                        if (mode == 0) {
+                            mode = 2
+                            hidManager.sendMouseButton(buttonBit, true)
+                        }
+                    }
+                    holdRunnable = runnable
+                    mainHandler.postDelayed(runnable, holdThresholdMs)
                 }
+
+                MotionEvent.ACTION_MOVE -> {
+                    val rawDx = event.x - lastX
+                    val rawDy = event.y - lastY
+                    lastX = event.x
+                    lastY = event.y
+
+                    if (mode == 0) {
+                        val dist = hypot(event.x - startX, event.y - startY)
+                        if (dist >= moveSlopPx) {
+                            holdRunnable?.let { mainHandler.removeCallbacks(it) }
+                            holdRunnable = null
+                            mode = 1
+                            v.setBackgroundColor(theme.keyBg)
+                        }
+                    }
+
+                    if (mode == 1 || mode == 2) {
+                        val sens = settings.sensitivity
+                        accumX += rawDx * sens
+                        accumY += rawDy * sens
+                        val dx = accumX.toInt()
+                        val dy = accumY.toInt()
+                        if (dx != 0 || dy != 0) {
+                            accumX -= dx
+                            accumY -= dy
+                            hidManager.sendMouseMove(dx, dy)
+                        }
+                    }
+                }
+
                 MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
-                    hidManager.sendMouseButton(2, false)
+                    holdRunnable?.let { mainHandler.removeCallbacks(it) }
+                    holdRunnable = null
+
+                    if (mode == 2) {
+                        hidManager.sendMouseButton(buttonBit, false)
+                    } else if (mode == 0 && event.actionMasked == MotionEvent.ACTION_UP) {
+                        hidManager.sendMouseClick(buttonBit)
+                    }
+
+                    mode = 0
                     v.setBackgroundColor(theme.keyBg)
                 }
             }
@@ -529,9 +592,7 @@ class MainActivity : AppCompatActivity() {
                     }
                 },
                 onMagicPadModeChanged = { _ ->
-                    if (!isPortrait) {
-                        applyOrientationLayout()
-                    }
+                    applyOrientationLayout()
                 },
                 onGestureSettingsChanged = {
                     syncTrackpadSettings()

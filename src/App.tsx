@@ -8,6 +8,7 @@ import { AppTheme } from './settings/appTheme';
 import { SettingsDialog } from './settings/SettingsDialog';
 import { settingsManager, ZoomMethod } from './settings/settingsManager';
 import { CompactKeyboardView } from './ui/CompactKeyboardView';
+import { ClickpadButtonBar } from './ui/ClickpadButtonBar';
 import { DevicePickerDialog } from './ui/DevicePickerDialog';
 import { HidKeyCodes, mapCharToHid } from './ui/hidKeyCodes';
 import { TrackpadView } from './ui/TrackpadView';
@@ -26,6 +27,9 @@ export function App() {
     () => settingsManager.threeFingerGestures
   );
   const [sensitivity, setSensitivity] = useState<number>(() => settingsManager.sensitivity);
+  const [showMouseButtons, setShowMouseButtons] = useState<boolean>(
+    () => settingsManager.showMouseButtons
+  );
 
   const [isPortrait, setIsPortrait] = useState<boolean>(() =>
     typeof window !== 'undefined' ? window.innerHeight > window.innerWidth : false
@@ -36,8 +40,6 @@ export function App() {
   const [statusText, setStatusText] = useState('Not Connected');
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [devicePickerOpen, setDevicePickerOpen] = useState(false);
-  const [leftMousePressed, setLeftMousePressed] = useState(false);
-  const [rightMousePressed, setRightMousePressed] = useState(false);
 
   useEffect(() => {
     const hid = hidManagerRef.current;
@@ -105,6 +107,11 @@ export function App() {
     setSensitivity(value);
   };
 
+  const handleShowMouseButtonsChanged = (enabled: boolean) => {
+    settingsManager.showMouseButtons = enabled;
+    setShowMouseButtons(enabled);
+  };
+
   const handleOrientationChanged = (portrait: boolean) => {
     setSettingsOpen(false);
     setIsPortrait(portrait);
@@ -170,32 +177,7 @@ export function App() {
     }
   };
 
-  const handleLeftMouseDown = (e: React.PointerEvent<HTMLButtonElement>) => {
-    e.preventDefault();
-    setLeftMousePressed(true);
-    hidManagerRef.current.sendMouseButton(1, true);
-  };
-
-  const handleLeftMouseUp = (e: React.PointerEvent<HTMLButtonElement>) => {
-    e.preventDefault();
-    setLeftMousePressed(false);
-    hidManagerRef.current.sendMouseButton(1, false);
-  };
-
-  const handleRightMouseDown = (e: React.PointerEvent<HTMLButtonElement>) => {
-    e.preventDefault();
-    setRightMousePressed(true);
-    hidManagerRef.current.sendMouseButton(2, true);
-  };
-
-  const handleRightMouseUp = (e: React.PointerEvent<HTMLButtonElement>) => {
-    e.preventDefault();
-    setRightMousePressed(false);
-    hidManagerRef.current.sendMouseButton(2, false);
-  };
-
   const isLandscapeMagicPad = !isPortrait && magicPadMode && !keyboardFullscreen;
-  const showMouseButtons = !isLandscapeMagicPad;
 
   const kbButtonLabel = isPortrait
     ? softKeyboardShowing
@@ -226,32 +208,16 @@ export function App() {
         }
       />
 
-      {/* Mouse buttons row at bottom of trackpad (hidden in Fullscreen Magic Pad mode) */}
+      {/* Bottom left/right clickpad bar: tap to click, hold to drag, or glide to move cursor */}
       {showMouseButtons && (
-        <div className="absolute bottom-0 left-0 right-0 h-[44px] flex flex-row rounded-b-[12px] overflow-hidden">
-          <button
-            type="button"
-            aria-label="Left click"
-            onPointerDown={handleLeftMouseDown}
-            onPointerUp={handleLeftMouseUp}
-            onPointerCancel={handleLeftMouseUp}
-            onPointerLeave={leftMousePressed ? handleLeftMouseUp : undefined}
-            className={`flex-1 h-full mr-[1px] border-0 cursor-pointer touch-none ${
-              leftMousePressed ? 'bg-[var(--gb-key-pressed)]' : 'bg-[var(--gb-key-bg)]'
-            }`}
-          />
-          <button
-            type="button"
-            aria-label="Right click"
-            onPointerDown={handleRightMouseDown}
-            onPointerUp={handleRightMouseUp}
-            onPointerCancel={handleRightMouseUp}
-            onPointerLeave={rightMousePressed ? handleRightMouseUp : undefined}
-            className={`flex-1 h-full ml-[1px] border-0 cursor-pointer touch-none ${
-              rightMousePressed ? 'bg-[var(--gb-key-pressed)]' : 'bg-[var(--gb-key-bg)]'
-            }`}
-          />
-        </div>
+        <ClickpadButtonBar
+          sensitivity={sensitivity}
+          onMove={(dx, dy) => hidManagerRef.current.sendMouseMove(dx, dy)}
+          onClick={(button) => hidManagerRef.current.sendMouseClick(button)}
+          onButtonChange={(button, pressed) =>
+            hidManagerRef.current.sendMouseButton(button, pressed)
+          }
+        />
       )}
     </div>
   );
@@ -391,6 +357,7 @@ export function App() {
         zoomMethod={zoomMethod}
         threeFingerGestures={threeFingerGestures}
         sensitivity={sensitivity}
+        showMouseButtons={showMouseButtons}
         onClose={() => setSettingsOpen(false)}
         onConnect={() => setDevicePickerOpen(true)}
         onDisconnect={() => hidManagerRef.current.disconnect()}
@@ -402,6 +369,7 @@ export function App() {
         onZoomMethodChanged={handleZoomMethodChanged}
         onThreeFingerGesturesChanged={handleThreeFingerGesturesChanged}
         onSensitivityChanged={handleSensitivityChanged}
+        onShowMouseButtonsChanged={handleShowMouseButtonsChanged}
       />
 
       <DevicePickerDialog

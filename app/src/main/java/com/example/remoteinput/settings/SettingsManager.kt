@@ -40,6 +40,10 @@ class SettingsManager(context: Context) {
         get() = prefs.getFloat(KEY_SENSITIVITY, 1.5f).coerceIn(0.5f, 3.0f)
         set(value) = prefs.edit().putFloat(KEY_SENSITIVITY, value.coerceIn(0.5f, 3.0f)).apply()
 
+    var showMouseButtons: Boolean
+        get() = prefs.getBoolean(KEY_SHOW_MOUSE_BUTTONS, true)
+        set(value) = prefs.edit().putBoolean(KEY_SHOW_MOUSE_BUTTONS, value).apply()
+
     val currentTheme: AppTheme
         get() = AppTheme.fromName(themeName)
 
@@ -55,5 +59,6 @@ class SettingsManager(context: Context) {
         private const val KEY_ZOOM_METHOD = "zoom_method"
         private const val KEY_THREE_FINGER = "three_finger_gestures"
         private const val KEY_SENSITIVITY = "trackpad_sensitivity"
+        private const val KEY_SHOW_MOUSE_BUTTONS = "show_mouse_buttons"
     }
 }

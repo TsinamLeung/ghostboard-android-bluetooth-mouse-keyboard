@@ -10,6 +10,7 @@ const KEY_NATURAL_SCROLL = 'ghostboard_natural_scroll';
 const KEY_ZOOM_METHOD = 'ghostboard_zoom_method';
 const KEY_THREE_FINGER = 'ghostboard_three_finger_gestures';
 const KEY_SENSITIVITY = 'ghostboard_sensitivity';
+const KEY_SHOW_MOUSE_BUTTONS = 'ghostboard_show_mouse_buttons';
 
 function safeGet(key: string): string | null {
   try {
@@ -98,6 +99,15 @@ export class SettingsManager {
 
   set sensitivity(value: number) {
     safeSet(KEY_SENSITIVITY, value.toFixed(1));
+  }
+
+  get showMouseButtons(): boolean {
+    const raw = safeGet(KEY_SHOW_MOUSE_BUTTONS);
+    return raw === null ? true : raw === 'true';
+  }
+
+  set showMouseButtons(value: boolean) {
+    safeSet(KEY_SHOW_MOUSE_BUTTONS, value ? 'true' : 'false');
   }
 
   get currentTheme(): AppTheme {

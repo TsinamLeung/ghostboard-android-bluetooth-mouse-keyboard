@@ -13,6 +13,7 @@ export interface SettingsDialogProps {
   zoomMethod: ZoomMethod;
   threeFingerGestures: boolean;
   sensitivity: number;
+  showMouseButtons: boolean;
   onClose: () => void;
   onConnect: () => void;
   onDisconnect: () => void;
@@ -24,6 +25,7 @@ export interface SettingsDialogProps {
   onZoomMethodChanged: (method: ZoomMethod) => void;
   onThreeFingerGesturesChanged: (enabled: boolean) => void;
   onSensitivityChanged: (value: number) => void;
+  onShowMouseButtonsChanged: (enabled: boolean) => void;
 }
 
 const SWATCH_BG_CLASSES: Record<AppTheme['name'], string> = {
@@ -95,6 +97,7 @@ export const SettingsDialog: React.FC<SettingsDialogProps> = ({
   zoomMethod,
   threeFingerGestures,
   sensitivity,
+  showMouseButtons,
   onClose,
   onConnect,
   onDisconnect,
@@ -106,6 +109,7 @@ export const SettingsDialog: React.FC<SettingsDialogProps> = ({
   onZoomMethodChanged,
   onThreeFingerGesturesChanged,
   onSensitivityChanged,
+  onShowMouseButtonsChanged,
 }) => {
   if (!open) return null;
 
@@ -172,6 +176,13 @@ export const SettingsDialog: React.FC<SettingsDialogProps> = ({
           subtitle="Swipe up/down for Mission Control & Exposé, left/right for Spaces"
           checked={threeFingerGestures}
           onChange={onThreeFingerGesturesChanged}
+        />
+
+        <ToggleRow
+          title="Bottom click buttons"
+          subtitle="Keep left/right click bar at bottom (also glides like a trackpad)"
+          checked={showMouseButtons}
+          onChange={onShowMouseButtonsChanged}
         />
 
         <div className="h-[1px] w-full bg-white/15 my-[4px]" />
