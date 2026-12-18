@@ -10,9 +10,11 @@ export interface SettingsDialogProps {
   trackpadOnLeft: boolean;
   magicPadMode: boolean;
   naturalScroll: boolean;
+  momentumScroll: boolean;
   zoomMethod: ZoomMethod;
   threeFingerGestures: boolean;
   sensitivity: number;
+  scrollSpeed: number;
   showMouseButtons: boolean;
   onClose: () => void;
   onConnect: () => void;
@@ -22,9 +24,11 @@ export interface SettingsDialogProps {
   onOrientationChanged: (portrait: boolean) => void;
   onMagicPadModeChanged: (enabled: boolean) => void;
   onNaturalScrollChanged: (enabled: boolean) => void;
+  onMomentumScrollChanged: (enabled: boolean) => void;
   onZoomMethodChanged: (method: ZoomMethod) => void;
   onThreeFingerGesturesChanged: (enabled: boolean) => void;
   onSensitivityChanged: (value: number) => void;
+  onScrollSpeedChanged: (value: number) => void;
   onShowMouseButtonsChanged: (enabled: boolean) => void;
 }
 
@@ -94,9 +98,11 @@ export const SettingsDialog: React.FC<SettingsDialogProps> = ({
   trackpadOnLeft,
   magicPadMode,
   naturalScroll,
+  momentumScroll,
   zoomMethod,
   threeFingerGestures,
   sensitivity,
+  scrollSpeed,
   showMouseButtons,
   onClose,
   onConnect,
@@ -106,9 +112,11 @@ export const SettingsDialog: React.FC<SettingsDialogProps> = ({
   onOrientationChanged,
   onMagicPadModeChanged,
   onNaturalScrollChanged,
+  onMomentumScrollChanged,
   onZoomMethodChanged,
   onThreeFingerGesturesChanged,
   onSensitivityChanged,
+  onScrollSpeedChanged,
   onShowMouseButtonsChanged,
 }) => {
   if (!open) return null;
@@ -199,6 +207,13 @@ export const SettingsDialog: React.FC<SettingsDialogProps> = ({
           onChange={onNaturalScrollChanged}
         />
 
+        <ToggleRow
+          title="Momentum scrolling"
+          subtitle="Smooth Mac-like inertial coasting after a two-finger flick"
+          checked={momentumScroll}
+          onChange={onMomentumScrollChanged}
+        />
+
         <div className="flex items-center justify-between py-[6px] gap-3">
           <div className="flex flex-col flex-1">
             <span className="text-[14px] text-[var(--gb-key-text)]">Pinch-to-zoom mode</span>
@@ -231,6 +246,22 @@ export const SettingsDialog: React.FC<SettingsDialogProps> = ({
             step={0.1}
             value={sensitivity}
             onChange={(e) => onSensitivityChanged(parseFloat(e.target.value))}
+            className="w-full accent-[var(--gb-accent)] cursor-pointer"
+          />
+        </div>
+
+        <div className="flex flex-col py-[6px] gap-1">
+          <div className="flex items-center justify-between">
+            <span className="text-[14px] text-[var(--gb-key-text)]">Scroll speed</span>
+            <span className="text-[12px] text-[var(--gb-accent)]">{scrollSpeed.toFixed(1)}x</span>
+          </div>
+          <input
+            type="range"
+            min={0.5}
+            max={2.5}
+            step={0.1}
+            value={scrollSpeed}
+            onChange={(e) => onScrollSpeedChanged(parseFloat(e.target.value))}
             className="w-full accent-[var(--gb-accent)] cursor-pointer"
           />
         </div>

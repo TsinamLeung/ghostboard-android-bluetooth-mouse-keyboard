@@ -132,7 +132,10 @@ class MainActivity : AppCompatActivity() {
 
     private fun syncTrackpadSettings() {
         trackpadView.sensitivity = settings.sensitivity
+        trackpadView.scrollSpeed = settings.scrollSpeed
         trackpadView.naturalScroll = settings.naturalScroll
+        trackpadView.momentumScroll = settings.momentumScroll
+        trackpadView.hapticFeedbackEnabled = settings.hapticFeedback
         trackpadView.threeFingerGestures = settings.threeFingerGestures
         trackpadView.magicPadMode = isPortrait || (settings.magicPadMode && !keyboardFullscreen)
         trackpadView.invalidate()
@@ -389,6 +392,10 @@ class MainActivity : AppCompatActivity() {
 
             override fun onTwoFingerTap() {
                 hidManager.sendMouseClick(2)
+            }
+
+            override fun onThreeFingerTap() {
+                hidManager.sendMouseClick(4)
             }
 
             override fun onScroll(amount: Int) {

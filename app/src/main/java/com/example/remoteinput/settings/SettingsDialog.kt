@@ -127,6 +127,26 @@ class SettingsDialog(
         })
 
         container.addView(makeToggleRow(
+            "Momentum scrolling",
+            "Smooth Mac-like inertial coasting after a two-finger flick",
+            settings.momentumScroll,
+            theme
+        ) { checked ->
+            settings.momentumScroll = checked
+            onGestureSettingsChanged()
+        })
+
+        container.addView(makeToggleRow(
+            "Haptic feedback",
+            "Crisp vibration feedback on clicks, drag lock, and gestures",
+            settings.hapticFeedback,
+            theme
+        ) { checked ->
+            settings.hapticFeedback = checked
+            onGestureSettingsChanged()
+        })
+
+        container.addView(makeToggleRow(
             "Pinch zoom via Ctrl + Scroll",
             "Off: Cmd + / Cmd - (Safari, Chrome, Preview). On: Ctrl + Scroll (Accessibility Zoom, Figma)",
             settings.zoomMethod == SettingsManager.ZOOM_CTRL_SCROLL,
@@ -137,6 +157,28 @@ class SettingsDialog(
             } else {
                 SettingsManager.ZOOM_CMD_KEYS
             }
+            onGestureSettingsChanged()
+        })
+
+        container.addView(makeSliderRow(
+            title = "Pointer speed",
+            min = 0.5f,
+            max = 3.0f,
+            current = settings.sensitivity,
+            theme = theme
+        ) { value ->
+            settings.sensitivity = value
+            onGestureSettingsChanged()
+        })
+
+        container.addView(makeSliderRow(
+            title = "Scroll speed",
+            min = 0.5f,
+            max = 2.5f,
+            current = settings.scrollSpeed,
+            theme = theme
+        ) { value ->
+            settings.scrollSpeed = value
             onGestureSettingsChanged()
         })
 
@@ -348,6 +390,71 @@ class SettingsDialog(
             addView(Switch(context).apply {
                 isChecked = checked
                 setOnCheckedChangeListener { _, isChecked -> onChanged(isChecked) }
+            })
+        }
+    }
+
+    private fun makeSliderRow(
+        title: String,
+        min: Float,
+        max: Float,
+        current: Float,
+        theme: AppTheme,
+        onChanged: (Float) -> Unit
+    ): LinearLayout {
+        val steps = ((max - min) * 10f).toInt().coerceAtLeast(1)
+        val initialProgress = ((current - min) * 10f).toInt().coerceIn(0, steps)
+
+        return LinearLayout(context).apply {
+            orientation = LinearLayout.VERTICAL
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            )
+            setPadding(0, dp(6), 0, dp(6))
+
+            val header = LinearLayout(context).apply {
+                orientation = LinearLayout.HORIZONTAL
+                layoutParams = LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT
+                )
+            }
+
+            val valueText = TextView(context).apply {
+                text = String.format("%.1fx", current)
+                textSize = 12f
+                setTextColor(theme.accent)
+            }
+
+            header.addView(TextView(context).apply {
+                text = title
+                textSize = 14f
+                setTextColor(theme.keyText)
+                layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+            })
+            header.addView(valueText)
+            addView(header)
+
+            addView(SeekBar(context).apply {
+                this.max = steps
+                progress = initialProgress
+                layoutParams = LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT
+                )
+                setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+                    override fun onProgressChanged(seekBar: SeekBar?, progress: Int, fromUser: Boolean) {
+                        val value = (min + progress / 10f).coerceIn(min, max)
+                        valueText.text = String.format("%.1fx", value)
+                        if (fromUser) {
+                            onChanged(value)
+                        }
+                    }
+
+                    override fun onStartTrackingTouch(seekBar: SeekBar?) {}
+                    override fun onStopTrackingTouch(seekBar: SeekBar?) {}
+                })
             })
         }
     }

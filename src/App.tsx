@@ -22,11 +22,13 @@ export function App() {
   const [trackpadOnLeft, setTrackpadOnLeft] = useState<boolean>(() => settingsManager.trackpadOnLeft);
   const [magicPadMode, setMagicPadMode] = useState<boolean>(() => settingsManager.magicPadMode);
   const [naturalScroll, setNaturalScroll] = useState<boolean>(() => settingsManager.naturalScroll);
+  const [momentumScroll, setMomentumScroll] = useState<boolean>(() => settingsManager.momentumScroll);
   const [zoomMethod, setZoomMethod] = useState<ZoomMethod>(() => settingsManager.zoomMethod);
   const [threeFingerGestures, setThreeFingerGestures] = useState<boolean>(
     () => settingsManager.threeFingerGestures
   );
   const [sensitivity, setSensitivity] = useState<number>(() => settingsManager.sensitivity);
+  const [scrollSpeed, setScrollSpeed] = useState<number>(() => settingsManager.scrollSpeed);
   const [showMouseButtons, setShowMouseButtons] = useState<boolean>(
     () => settingsManager.showMouseButtons
   );
@@ -92,6 +94,11 @@ export function App() {
     setNaturalScroll(enabled);
   };
 
+  const handleMomentumScrollChanged = (enabled: boolean) => {
+    settingsManager.momentumScroll = enabled;
+    setMomentumScroll(enabled);
+  };
+
   const handleZoomMethodChanged = (method: ZoomMethod) => {
     settingsManager.zoomMethod = method;
     setZoomMethod(method);
@@ -105,6 +112,11 @@ export function App() {
   const handleSensitivityChanged = (value: number) => {
     settingsManager.sensitivity = value;
     setSensitivity(value);
+  };
+
+  const handleScrollSpeedChanged = (value: number) => {
+    settingsManager.scrollSpeed = value;
+    setScrollSpeed(value);
   };
 
   const handleShowMouseButtonsChanged = (enabled: boolean) => {
@@ -193,12 +205,15 @@ export function App() {
     <div className="relative flex-1 min-w-0 min-h-0 h-full">
       <TrackpadView
         sensitivity={sensitivity}
+        scrollSpeed={scrollSpeed}
         naturalScroll={naturalScroll}
+        momentumScroll={momentumScroll}
         magicPadMode={isLandscapeMagicPad || isPortrait}
         threeFingerGestures={threeFingerGestures}
         onMove={(dx, dy) => hidManagerRef.current.sendMouseMove(dx, dy)}
         onTap={() => hidManagerRef.current.sendMouseClick(1)}
         onTwoFingerTap={() => hidManagerRef.current.sendMouseClick(2)}
+        onThreeFingerTap={() => hidManagerRef.current.sendMouseClick(4)}
         onScroll={(amount) => hidManagerRef.current.sendScroll(amount)}
         onPinchZoom={(zoomIn) => hidManagerRef.current.sendPinchZoom(zoomIn, zoomMethod)}
         onDragStart={() => hidManagerRef.current.sendMouseButton(1, true)}
@@ -354,9 +369,11 @@ export function App() {
         trackpadOnLeft={trackpadOnLeft}
         magicPadMode={magicPadMode}
         naturalScroll={naturalScroll}
+        momentumScroll={momentumScroll}
         zoomMethod={zoomMethod}
         threeFingerGestures={threeFingerGestures}
         sensitivity={sensitivity}
+        scrollSpeed={scrollSpeed}
         showMouseButtons={showMouseButtons}
         onClose={() => setSettingsOpen(false)}
         onConnect={() => setDevicePickerOpen(true)}
@@ -366,9 +383,11 @@ export function App() {
         onOrientationChanged={handleOrientationChanged}
         onMagicPadModeChanged={handleMagicPadModeChanged}
         onNaturalScrollChanged={handleNaturalScrollChanged}
+        onMomentumScrollChanged={handleMomentumScrollChanged}
         onZoomMethodChanged={handleZoomMethodChanged}
         onThreeFingerGesturesChanged={handleThreeFingerGesturesChanged}
         onSensitivityChanged={handleSensitivityChanged}
+        onScrollSpeedChanged={handleScrollSpeedChanged}
         onShowMouseButtonsChanged={handleShowMouseButtonsChanged}
       />
 

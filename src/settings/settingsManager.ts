@@ -110,6 +110,26 @@ export class SettingsManager {
     safeSet(KEY_SHOW_MOUSE_BUTTONS, value ? 'true' : 'false');
   }
 
+  get momentumScroll(): boolean {
+    const raw = safeGet('ghostboard_momentum_scroll');
+    return raw === null ? true : raw === 'true';
+  }
+
+  set momentumScroll(value: boolean) {
+    safeSet('ghostboard_momentum_scroll', value ? 'true' : 'false');
+  }
+
+  get scrollSpeed(): number {
+    const raw = safeGet('ghostboard_scroll_speed');
+    const parsed = raw ? parseFloat(raw) : 1.0;
+    if (Number.isNaN(parsed)) return 1.0;
+    return Math.max(0.5, Math.min(2.5, parsed));
+  }
+
+  set scrollSpeed(value: number) {
+    safeSet('ghostboard_scroll_speed', value.toFixed(1));
+  }
+
   get currentTheme(): AppTheme {
     return getThemeByName(this.themeName);
   }
