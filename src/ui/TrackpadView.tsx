@@ -32,15 +32,16 @@ interface PointerOrigin {
 }
 
 type TwoFingerGesture = 'undecided' | 'scroll' | 'pinch';
+type DragArmSource = 'none' | 'after_tap' | 'secondary_click';
 
 const TAP_MAX_DURATION_MS = 240;
 const MULTI_TAP_MAX_DURATION_MS = 320;
-const SECONDARY_TAP_MAX_DURATION_MS = 260;
+const DOUBLE_TAP_WINDOW_MS = 360;
+const DRAG_HOLD_MS = 220;
 const TAP_MAX_DIST_PX = 14;
+const DRAG_HOLD_SLOP_PX = 16;
 const MULTI_TAP_MAX_DIST_PX = 24;
-const DOUBLE_TAP_WINDOW_MS = 300;
 const DOUBLE_TAP_MAX_DIST_PX = 48;
-const LONG_PRESS_DRAG_MS = 360;
 const TWO_FINGER_LOCK_PX = 13;
 const PINCH_STEP_PX = 22;
 const THREE_FINGER_SWIPE_PX = 52;
@@ -94,12 +95,6 @@ export const TrackpadView: React.FC<TrackpadViewProps> = ({
   const primaryIdRef = useRef<number | null>(null);
   const maxPointerCountRef = useRef(0);
 
-  // Secondary finger tap while moving primary finger -> Left Click
-  const secondaryTapIdRef = useRef<number | null>(null);
-  const secondaryTapDownTimeRef = useRef(0);
-  const secondaryTapStartRef = useRef<PointerPos>({ x: 0, y: 0 });
-  const secondaryTapMaxMoveRef = useRef(0);
-
   // Single-finger state
   const lastXRef = useRef(0);
   const lastYRef = useRef(0);
@@ -109,12 +104,21 @@ export const TrackpadView: React.FC<TrackpadViewProps> = ({
   const primaryHasMovedRef = useRef(false);
   const gestureConsumedRef = useRef(false);
 
-  // Tap + Hold Drag state (supports BOTH double-tap-and-hold AND long-press-and-hold)
+  // Drag arming & active drag holder (tracks the EXACT finger holding Left Click!)
+  const dragArmSourceRef = useRef<DragArmSource>('none');
+  const dragArmIdRef = useRef<number | null>(null);
+  const dragArmStartTimeRef = useRef(0);
+  const dragArmStartPosRef = useRef<PointerPos>({ x: 0, y: 0 });
+  const dragArmMaxMoveRef = useRef(0);
+  const dragHoldTimerRef = useRef<number | null>(null);
+
   const isDraggingRef = useRef(false);
+  const dragHolderIdRef = useRef<number | null>(null);
+
+  // Previous single tap info (for tap -> hold-on-circle -> drag)
   const lastTapTimeRef = useRef(0);
   const lastTapXRef = useRef(0);
   const lastTapYRef = useRef(0);
-  const longPressTimerRef = useRef<number | null>(null);
 
   // Two-finger state (pinch zoom + smooth scroll + momentum)
   const twoFingerModeRef = useRef<TwoFingerGesture>('undecided');
@@ -132,7 +136,6 @@ export const TrackpadView: React.FC<TrackpadViewProps> = ({
   const threeStartMidRef = useRef<PointerPos>({ x: 0, y: 0 });
   const threeTriggeredRef = useRef(false);
 
-  // Transient gesture indicator timeout
   const labelTimerRef = useRef<number | null>(null);
 
   const stopMomentum = () => {
@@ -180,16 +183,22 @@ export const TrackpadView: React.FC<TrackpadViewProps> = ({
     }
   };
 
-  const clearLongPressTimer = () => {
-    if (longPressTimerRef.current !== null) {
-      window.clearTimeout(longPressTimerRef.current);
-      longPressTimerRef.current = null;
+  const cancelDragArm = () => {
+    if (dragHoldTimerRef.current !== null) {
+      window.clearTimeout(dragHoldTimerRef.current);
+      dragHoldTimerRef.current = null;
     }
+    dragArmSourceRef.current = 'none';
+    dragArmIdRef.current = null;
+    dragArmMaxMoveRef.current = 0;
   };
 
-  const beginDrag = () => {
+  const beginDrag = (holderId: number) => {
     if (isDraggingRef.current) return;
+    cancelDragArm();
     isDraggingRef.current = true;
+    dragHolderIdRef.current = holderId;
+    gestureConsumedRef.current = true;
     setIsDragging(true);
     onDragStart();
     flashLabel('Dragging', true);
@@ -198,14 +207,35 @@ export const TrackpadView: React.FC<TrackpadViewProps> = ({
   const endDrag = () => {
     if (!isDraggingRef.current) return;
     isDraggingRef.current = false;
+    dragHolderIdRef.current = null;
     setIsDragging(false);
     onDragEnd();
     setGestureLabel(null);
   };
 
+  const armDrag = (pointerId: number, x: number, y: number, now: number, source: DragArmSource) => {
+    cancelDragArm();
+    dragArmSourceRef.current = source;
+    dragArmIdRef.current = pointerId;
+    dragArmStartTimeRef.current = now;
+    dragArmStartPosRef.current = { x, y };
+    dragArmMaxMoveRef.current = 0;
+    dragHoldTimerRef.current = window.setTimeout(() => {
+      dragHoldTimerRef.current = null;
+      if (
+        dragArmIdRef.current === pointerId &&
+        activePointersRef.current.has(pointerId) &&
+        dragArmMaxMoveRef.current <= DRAG_HOLD_SLOP_PX &&
+        !isDraggingRef.current
+      ) {
+        beginDrag(pointerId);
+      }
+    }, DRAG_HOLD_MS);
+  };
+
   useEffect(() => {
     return () => {
-      clearLongPressTimer();
+      cancelDragArm();
       stopMomentum();
       if (labelTimerRef.current !== null) {
         window.clearTimeout(labelTimerRef.current);
@@ -231,6 +261,27 @@ export const TrackpadView: React.FC<TrackpadViewProps> = ({
     pinchAccumRef.current = 0;
   };
 
+  const moveCursorDelta = (clientX: number, clientY: number) => {
+    const rawDx = clientX - lastXRef.current;
+    const rawDy = clientY - lastYRef.current;
+    lastXRef.current = clientX;
+    lastYRef.current = clientY;
+
+    const speed = Math.hypot(rawDx, rawDy);
+    const accel = magicPadMode && !isDraggingRef.current ? 1 + Math.min(speed / 40, 0.85) : 1;
+
+    accumMoveXRef.current += rawDx * sensitivity * accel;
+    accumMoveYRef.current += rawDy * sensitivity * accel;
+
+    const dx = Math.trunc(accumMoveXRef.current);
+    const dy = Math.trunc(accumMoveYRef.current);
+    if (dx !== 0 || dy !== 0) {
+      accumMoveXRef.current -= dx;
+      accumMoveYRef.current -= dy;
+      onMove(dx, dy);
+    }
+  };
+
   const handlePointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
     e.preventDefault();
     if (e.button === 2) {
@@ -254,8 +305,8 @@ export const TrackpadView: React.FC<TrackpadViewProps> = ({
 
     if (count === 1) {
       stopMomentum();
+      cancelDragArm();
       primaryIdRef.current = e.pointerId;
-      secondaryTapIdRef.current = null;
       maxPointerCountRef.current = 1;
       lastXRef.current = e.clientX;
       lastYRef.current = e.clientY;
@@ -267,60 +318,39 @@ export const TrackpadView: React.FC<TrackpadViewProps> = ({
       twoFingerModeRef.current = 'undecided';
       threeTriggeredRef.current = false;
 
-      // Double-Tap + Hold Drag
+      // ONLY arm drag after a recent single click (tap -> hold inside circle -> drag).
+      // Regular touch-and-move never turns into drag!
       const sinceTap = now - lastTapTimeRef.current;
       const distFromLastTap = Math.hypot(
         e.clientX - lastTapXRef.current,
         e.clientY - lastTapYRef.current
       );
-
       if (sinceTap <= DOUBLE_TAP_WINDOW_MS && distFromLastTap <= DOUBLE_TAP_MAX_DIST_PX) {
         lastTapTimeRef.current = 0;
-        beginDrag();
-      } else {
-        clearLongPressTimer();
-        longPressTimerRef.current = window.setTimeout(() => {
-          longPressTimerRef.current = null;
-          if (
-            activePointersRef.current.size === 1 &&
-            maxPointerCountRef.current === 1 &&
-            !primaryHasMovedRef.current
-          ) {
-            beginDrag();
-          }
-        }, LONG_PRESS_DRAG_MS);
+        armDrag(e.pointerId, e.clientX, e.clientY, now, 'after_tap');
       }
-    } else if (count === 2) {
-      clearLongPressTimer();
-      if (
-        primaryHasMovedRef.current &&
-        !isDraggingRef.current &&
-        twoFingerModeRef.current === 'undecided'
-      ) {
-        // Moving cursor with finger 1, tapping finger 2 -> Left Click!
-        secondaryTapIdRef.current = e.pointerId;
-        secondaryTapDownTimeRef.current = now;
-        secondaryTapStartRef.current = { x: e.clientX, y: e.clientY };
-        secondaryTapMaxMoveRef.current = 0;
+    } else if (isDraggingRef.current) {
+      if (primaryIdRef.current === dragHolderIdRef.current || primaryIdRef.current === null) {
+        primaryIdRef.current = e.pointerId;
+        lastXRef.current = e.clientX;
+        lastYRef.current = e.clientY;
+        accumMoveXRef.current = 0;
+        accumMoveYRef.current = 0;
+      }
+    } else if (count === 2 && primaryHasMovedRef.current && twoFingerModeRef.current === 'undecided') {
+      // Finger 1 moving -> Finger 2 quick tap = Left Click, or hold on circle = Drag!
+      armDrag(e.pointerId, e.clientX, e.clientY, now, 'secondary_click');
+      initTwoFinger();
+    } else {
+      cancelDragArm();
+      maxPointerCountRef.current = Math.max(maxPointerCountRef.current, count);
+      if (count === 2) {
         initTwoFinger();
-      } else {
-        secondaryTapIdRef.current = null;
-        if (isDraggingRef.current) {
-          endDrag();
-        }
-        maxPointerCountRef.current = Math.max(maxPointerCountRef.current, 2);
-        initTwoFinger();
+      } else if (count === 3) {
+        const points = Array.from(activePointersRef.current.values());
+        threeStartMidRef.current = getMidpoint(points);
+        threeTriggeredRef.current = false;
       }
-    } else if (count === 3) {
-      clearLongPressTimer();
-      secondaryTapIdRef.current = null;
-      if (isDraggingRef.current) {
-        endDrag();
-      }
-      maxPointerCountRef.current = Math.max(maxPointerCountRef.current, 3);
-      const points = Array.from(activePointersRef.current.values());
-      threeStartMidRef.current = getMidpoint(points);
-      threeTriggeredRef.current = false;
     }
   };
 
@@ -338,71 +368,58 @@ export const TrackpadView: React.FC<TrackpadViewProps> = ({
 
     const count = activePointersRef.current.size;
 
-    if (
-      count === 1 &&
-      (maxPointerCountRef.current === 1 || isDraggingRef.current) &&
-      e.pointerId === primaryIdRef.current
-    ) {
-      const rawDx = e.clientX - lastXRef.current;
-      const rawDy = e.clientY - lastYRef.current;
-      lastXRef.current = e.clientX;
-      lastYRef.current = e.clientY;
-
-      if (origin && origin.maxMoved > TAP_MAX_DIST_PX) {
-        primaryHasMovedRef.current = true;
-        clearLongPressTimer();
-      }
-
-      const speed = Math.hypot(rawDx, rawDy);
-      const accel = magicPadMode ? 1 + Math.min(speed / 40, 0.85) : 1;
-
-      accumMoveXRef.current += rawDx * sensitivity * accel;
-      accumMoveYRef.current += rawDy * sensitivity * accel;
-
-      const dx = Math.trunc(accumMoveXRef.current);
-      const dy = Math.trunc(accumMoveYRef.current);
-      if (dx !== 0 || dy !== 0) {
-        accumMoveXRef.current -= dx;
-        accumMoveYRef.current -= dy;
-        onMove(dx, dy);
-      }
-    } else if (count === 2) {
-      if (secondaryTapIdRef.current !== null) {
-        const secPos = activePointersRef.current.get(secondaryTapIdRef.current);
-        if (secPos) {
-          const secMove = Math.hypot(
-            secPos.x - secondaryTapStartRef.current.x,
-            secPos.y - secondaryTapStartRef.current.y
-          );
-          if (secMove > secondaryTapMaxMoveRef.current) {
-            secondaryTapMaxMoveRef.current = secMove;
-          }
-          if (
-            secMove < MULTI_TAP_MAX_DIST_PX &&
-            now - secondaryTapDownTimeRef.current < SECONDARY_TAP_MAX_DURATION_MS
-          ) {
-            if (e.pointerId === primaryIdRef.current) {
-              const rawDx = e.clientX - lastXRef.current;
-              const rawDy = e.clientY - lastYRef.current;
-              lastXRef.current = e.clientX;
-              lastYRef.current = e.clientY;
-              accumMoveXRef.current += rawDx * sensitivity;
-              accumMoveYRef.current += rawDy * sensitivity;
-              const dx = Math.trunc(accumMoveXRef.current);
-              const dy = Math.trunc(accumMoveYRef.current);
-              if (dx !== 0 || dy !== 0) {
-                accumMoveXRef.current -= dx;
-                accumMoveYRef.current -= dy;
-                onMove(dx, dy);
-              }
+    if (isDraggingRef.current) {
+      const holderId = dragHolderIdRef.current;
+      let moverId: number | null = primaryIdRef.current;
+      if (count >= 2 && moverId === holderId) {
+        for (const pid of activePointersRef.current.keys()) {
+          if (pid !== holderId) {
+            moverId = pid;
+            primaryIdRef.current = pid;
+            const pos = activePointersRef.current.get(pid);
+            if (pos) {
+              lastXRef.current = pos.x;
+              lastYRef.current = pos.y;
             }
-            return;
-          } else {
-            secondaryTapIdRef.current = null;
-            maxPointerCountRef.current = 2;
-            initTwoFinger();
+            break;
           }
         }
+      } else if (count === 1) {
+        moverId = holderId;
+      }
+      if (e.pointerId === moverId) {
+        moveCursorDelta(e.clientX, e.clientY);
+      }
+      return;
+    }
+
+    if (dragArmIdRef.current === e.pointerId) {
+      const moved = Math.hypot(
+        e.clientX - dragArmStartPosRef.current.x,
+        e.clientY - dragArmStartPosRef.current.y
+      );
+      if (moved > dragArmMaxMoveRef.current) dragArmMaxMoveRef.current = moved;
+      if (moved > DRAG_HOLD_SLOP_PX) {
+        const wasSecondary = dragArmSourceRef.current === 'secondary_click';
+        cancelDragArm();
+        if (wasSecondary && count === 2) {
+          maxPointerCountRef.current = 2;
+          initTwoFinger();
+        }
+      }
+    }
+
+    if (count === 1 && maxPointerCountRef.current === 1 && e.pointerId === primaryIdRef.current) {
+      if (origin && origin.maxMoved > TAP_MAX_DIST_PX) {
+        primaryHasMovedRef.current = true;
+      }
+      moveCursorDelta(e.clientX, e.clientY);
+    } else if (count === 2) {
+      if (dragArmSourceRef.current === 'secondary_click' && dragArmIdRef.current !== null) {
+        if (e.pointerId === primaryIdRef.current) {
+          moveCursorDelta(e.clientX, e.clientY);
+        }
+        return;
       }
 
       const pair = getTwoPointers(activePointersRef.current);
@@ -496,89 +513,128 @@ export const TrackpadView: React.FC<TrackpadViewProps> = ({
     const remaining = activePointersRef.current.size;
     setTouchCount(remaining);
 
-    // Secondary finger tap while moving finger 1 -> instant Left Click & keep moving!
-    if (remaining > 0 && e.pointerId === secondaryTapIdRef.current) {
-      const elapsed = now - secondaryTapDownTimeRef.current;
-      if (
-        elapsed <= SECONDARY_TAP_MAX_DURATION_MS &&
-        secondaryTapMaxMoveRef.current <= MULTI_TAP_MAX_DIST_PX
-      ) {
-        onTap();
-        flashLabel('Left Click');
-      }
-      secondaryTapIdRef.current = null;
-      if (primaryIdRef.current !== null) {
-        const primPos = activePointersRef.current.get(primaryIdRef.current);
-        if (primPos) {
-          lastXRef.current = primPos.x;
-          lastYRef.current = primPos.y;
-        }
-      }
-      twoFingerModeRef.current = 'undecided';
-      return;
-    }
-
-    if (remaining > 0 && e.pointerId === primaryIdRef.current) {
-      const firstEntry = activePointersRef.current.entries().next().value;
-      if (firstEntry) {
-        primaryIdRef.current = firstEntry[0];
-        lastXRef.current = firstEntry[1].x;
-        lastYRef.current = firstEntry[1].y;
-      }
-      return;
-    }
-
-    if (remaining === 0) {
-      clearLongPressTimer();
-
-      if (isDraggingRef.current) {
+    if (remaining > 0) {
+      // Exact drag holder finger lifted -> release drag immediately, keep remaining finger moving!
+      if (isDraggingRef.current && e.pointerId === dragHolderIdRef.current) {
         endDrag();
-      } else {
-        if (twoFingerModeRef.current === 'scroll') {
-          startMomentum();
+        const firstEntry = activePointersRef.current.entries().next().value;
+        if (firstEntry) {
+          primaryIdRef.current = firstEntry[0];
+          lastXRef.current = firstEntry[1].x;
+          lastYRef.current = firstEntry[1].y;
+          maxPointerCountRef.current = 1;
+          primaryHasMovedRef.current = true;
         }
+        return;
+      }
 
-        const elapsed = now - touchStartTimeRef.current;
-        if (!gestureConsumedRef.current && twoFingerModeRef.current === 'undecided') {
-          const allOrigins = Array.from(pointerOriginsRef.current.values());
-          if (maxPointerCountRef.current === 2) {
-            const allStill = allOrigins.every((o) => o.maxMoved <= MULTI_TAP_MAX_DIST_PX);
-            if (elapsed <= MULTI_TAP_MAX_DURATION_MS && allStill) {
-              onTwoFingerTap();
-              flashLabel('Right Click');
-            }
-          } else if (maxPointerCountRef.current === 3 && magicPadMode && threeFingerGestures) {
-            const allStill = allOrigins.every((o) => o.maxMoved <= MULTI_TAP_MAX_DIST_PX);
-            if (elapsed <= MULTI_TAP_MAX_DURATION_MS && allStill) {
-              onThreeFingerTap?.();
-              flashLabel('Middle Click');
-            }
-          } else if (maxPointerCountRef.current === 1) {
-            const singleOrigin =
-              primaryIdRef.current !== null
-                ? pointerOriginsRef.current.get(primaryIdRef.current)
-                : undefined;
-            const moved = singleOrigin?.maxMoved ?? Infinity;
-            if (elapsed <= TAP_MAX_DURATION_MS && moved <= TAP_MAX_DIST_PX && !primaryHasMovedRef.current) {
-              onTap();
-              flashLabel('Left Click');
-              lastTapTimeRef.current = now;
-              lastTapXRef.current = e.clientX;
-              lastTapYRef.current = e.clientY;
-            }
+      // Steering finger lifted while drag holder is still down -> keep drag locked
+      if (isDraggingRef.current && e.pointerId !== dragHolderIdRef.current) {
+        if (e.pointerId === primaryIdRef.current && dragHolderIdRef.current !== null) {
+          primaryIdRef.current = dragHolderIdRef.current;
+          const pos = activePointersRef.current.get(dragHolderIdRef.current);
+          if (pos) {
+            lastXRef.current = pos.x;
+            lastYRef.current = pos.y;
+          }
+        }
+        return;
+      }
+
+      // Secondary finger quick tap before hold completed -> Left Click!
+      if (dragArmSourceRef.current === 'secondary_click' && e.pointerId === dragArmIdRef.current) {
+        const elapsed = now - dragArmStartTimeRef.current;
+        const moved = dragArmMaxMoveRef.current;
+        cancelDragArm();
+        if (elapsed < DRAG_HOLD_MS && moved <= DRAG_HOLD_SLOP_PX) {
+          onTap();
+          flashLabel('Left Click');
+        }
+        if (primaryIdRef.current !== null) {
+          const primPos = activePointersRef.current.get(primaryIdRef.current);
+          if (primPos) {
+            lastXRef.current = primPos.x;
+            lastYRef.current = primPos.y;
+          }
+        }
+        twoFingerModeRef.current = 'undecided';
+        return;
+      }
+
+      if (e.pointerId === dragArmIdRef.current) {
+        cancelDragArm();
+      }
+
+      if (e.pointerId === primaryIdRef.current) {
+        const firstEntry = activePointersRef.current.entries().next().value;
+        if (firstEntry) {
+          primaryIdRef.current = firstEntry[0];
+          lastXRef.current = firstEntry[1].x;
+          lastYRef.current = firstEntry[1].y;
+        }
+      }
+      return;
+    }
+
+    // Last finger lifted
+    const wasArmingAfterTap =
+      dragArmSourceRef.current === 'after_tap' && dragArmIdRef.current === e.pointerId;
+    const armElapsed = now - dragArmStartTimeRef.current;
+    const armMoved = dragArmMaxMoveRef.current;
+    cancelDragArm();
+
+    if (isDraggingRef.current) {
+      endDrag();
+    } else {
+      if (twoFingerModeRef.current === 'scroll') {
+        startMomentum();
+      }
+
+      const elapsed = now - touchStartTimeRef.current;
+      if (!gestureConsumedRef.current && twoFingerModeRef.current === 'undecided') {
+        const allOrigins = Array.from(pointerOriginsRef.current.values());
+        if (wasArmingAfterTap && armElapsed < DRAG_HOLD_MS && armMoved <= DRAG_HOLD_SLOP_PX) {
+          onTap();
+          flashLabel('Left Click');
+          lastTapTimeRef.current = now;
+          lastTapXRef.current = e.clientX;
+          lastTapYRef.current = e.clientY;
+        } else if (maxPointerCountRef.current === 2) {
+          const allStill = allOrigins.every((o) => o.maxMoved <= MULTI_TAP_MAX_DIST_PX);
+          if (elapsed <= MULTI_TAP_MAX_DURATION_MS && allStill) {
+            onTwoFingerTap();
+            flashLabel('Right Click');
+          }
+        } else if (maxPointerCountRef.current === 3 && magicPadMode && threeFingerGestures) {
+          const allStill = allOrigins.every((o) => o.maxMoved <= MULTI_TAP_MAX_DIST_PX);
+          if (elapsed <= MULTI_TAP_MAX_DURATION_MS && allStill) {
+            onThreeFingerTap?.();
+            flashLabel('Middle Click');
+          }
+        } else if (maxPointerCountRef.current === 1) {
+          const singleOrigin =
+            primaryIdRef.current !== null
+              ? pointerOriginsRef.current.get(primaryIdRef.current)
+              : undefined;
+          const moved = singleOrigin?.maxMoved ?? Infinity;
+          if (elapsed <= TAP_MAX_DURATION_MS && moved <= TAP_MAX_DIST_PX && !primaryHasMovedRef.current) {
+            onTap();
+            flashLabel('Left Click');
+            lastTapTimeRef.current = now;
+            lastTapXRef.current = e.clientX;
+            lastTapYRef.current = e.clientY;
           }
         }
       }
-
-      primaryIdRef.current = null;
-      secondaryTapIdRef.current = null;
-      maxPointerCountRef.current = 0;
-      primaryHasMovedRef.current = false;
-      gestureConsumedRef.current = false;
-      twoFingerModeRef.current = 'undecided';
-      threeTriggeredRef.current = false;
-      pointerOriginsRef.current.clear();
     }
+
+    primaryIdRef.current = null;
+    maxPointerCountRef.current = 0;
+    primaryHasMovedRef.current = false;
+    gestureConsumedRef.current = false;
+    twoFingerModeRef.current = 'undecided';
+    threeTriggeredRef.current = false;
+    pointerOriginsRef.current.clear();
   };
 
   const handleWheel = (e: React.WheelEvent<HTMLDivElement>) => {
@@ -623,9 +679,7 @@ export const TrackpadView: React.FC<TrackpadViewProps> = ({
               {magicPadMode ? 'Magic Pad' : 'Trackpad'}
             </span>
             <span className="text-[11px] text-[var(--gb-text-secondary)] opacity-60">
-              {magicPadMode
-                ? '2-finger tap right-click · scroll & pinch zoom · 3-finger Spaces'
-                : 'Tap+Hold drag · 2-finger tap right-click · scroll & zoom'}
+              Tap + hold circle to drag · 2-finger tap right-click · scroll &amp; zoom
             </span>
           </div>
         )

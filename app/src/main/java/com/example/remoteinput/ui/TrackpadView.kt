@@ -37,9 +37,8 @@ class TrackpadView @JvmOverloads constructor(
     companion object {
         private const val TAP_MAX_DURATION_MS = 240L
         private const val MULTI_TAP_MAX_DURATION_MS = 320L
-        private const val SECONDARY_TAP_MAX_DURATION_MS = 260L
-        private const val DOUBLE_TAP_WINDOW_MS = 300L
-        private const val LONG_PRESS_DRAG_MS = 360L
+        private const val DOUBLE_TAP_WINDOW_MS = 360L
+        private const val DRAG_HOLD_MS = 220L
         private const val LABEL_HIDE_DELAY_MS = 650L
         private const val MOMENTUM_FRAME_MS = 16L
     }
@@ -48,6 +47,12 @@ class TrackpadView @JvmOverloads constructor(
         UNDECIDED,
         SCROLL,
         PINCH
+    }
+
+    private enum class DragArmSource {
+        NONE,
+        AFTER_TAP,      // Single tap -> touch down again and hold inside the circle
+        SECONDARY_CLICK // Moving with finger 1 -> press & hold finger 2 inside the circle
     }
 
     private data class PointerOrigin(
@@ -73,15 +78,16 @@ class TrackpadView @JvmOverloads constructor(
 
     private val density = resources.displayMetrics.density
     private val tapMaxDistPx = 12f * density
+    private val dragHoldSlopPx = 14f * density
     private val multiTapMaxDistPx = 22f * density
-    private val doubleTapMaxDistPx = 38f * density
+    private val doubleTapMaxDistPx = 44f * density
     private val twoFingerLockPx = 11f * density
     private val pinchStepPx = 18f * density
     private val threeFingerSwipePx = 42f * density
 
     private val handler = Handler(Looper.getMainLooper())
 
-    // Per-pointer tracking so multi-finger taps and secondary taps are 100% accurate
+    // Per-pointer tracking so we always know WHICH finger triggered click/drag vs cursor movement
     private val pointerOrigins = mutableMapOf<Int, PointerOrigin>()
     private val activeFingers = mutableMapOf<Int, ActiveFinger>()
 
@@ -95,15 +101,18 @@ class TrackpadView @JvmOverloads constructor(
     private var primaryHasMoved = false
     private var gestureConsumed = false
 
-    // Secondary finger tap while moving primary finger -> Left Click!
-    private var secondaryTapPointerId = MotionEvent.INVALID_POINTER_ID
-    private var secondaryTapDownTime = 0L
-    private var secondaryTapStartX = 0f
-    private var secondaryTapStartY = 0f
-    private var secondaryTapMaxMove = 0f
+    // Drag arming & active drag holder (tracks the EXACT finger that holds left-click!)
+    private var dragArmSource = DragArmSource.NONE
+    private var dragArmPointerId = MotionEvent.INVALID_POINTER_ID
+    private var dragArmStartTime = 0L
+    private var dragArmStartX = 0f
+    private var dragArmStartY = 0f
+    private var dragArmMaxMove = 0f
 
-    // Tap + Hold Drag state (supports BOTH double-tap-and-hold AND long-press-still drag)
     private var isDragging = false
+    private var dragHolderPointerId = MotionEvent.INVALID_POINTER_ID
+
+    // Previous single tap info (for tap -> hold-on-circle -> drag)
     private var lastTapTime = 0L
     private var lastTapX = 0f
     private var lastTapY = 0f
@@ -130,9 +139,14 @@ class TrackpadView @JvmOverloads constructor(
     private var accentColor = context.getColor(R.color.accent)
     private var borderColor = context.getColor(R.color.trackpad_border)
 
-    private val longPressRunnable = Runnable {
-        if (maxPointerCount == 1 && !primaryHasMoved && !isDragging && activeFingers.size == 1) {
-            beginDrag()
+    private val dragHoldRunnable = Runnable {
+        val armId = dragArmPointerId
+        if (armId != MotionEvent.INVALID_POINTER_ID &&
+            activeFingers.containsKey(armId) &&
+            dragArmMaxMove <= dragHoldSlopPx &&
+            !isDragging
+        ) {
+            beginDrag(armId)
         }
     }
 
@@ -192,16 +206,26 @@ class TrackpadView @JvmOverloads constructor(
 
     private val fingerFillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color = accentColor
-        alpha = 38
+        alpha = 36
         style = Paint.Style.FILL
     }
 
     private val fingerRingPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color = accentColor
-        alpha = 120
+        alpha = 110
         style = Paint.Style.STROKE
         strokeWidth = 1.5f * density
     }
+
+    private val dragArcPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = accentColor
+        alpha = 240
+        style = Paint.Style.STROKE
+        strokeWidth = 3.5f * density
+        strokeCap = Paint.Cap.ROUND
+    }
+
+    private val dragArcRect = RectF()
 
     fun applyTheme(theme: AppTheme) {
         accentColor = theme.accent
@@ -213,9 +237,8 @@ class TrackpadView @JvmOverloads constructor(
         hintPaint.alpha = 145
         activeLabelPaint.color = accentColor
         fingerFillPaint.color = accentColor
-        fingerFillPaint.alpha = 38
         fingerRingPaint.color = accentColor
-        fingerRingPaint.alpha = 120
+        dragArcPaint.color = accentColor
         invalidate()
     }
 
@@ -233,6 +256,25 @@ class TrackpadView @JvmOverloads constructor(
         handler.removeCallbacks(momentumRunnable)
     }
 
+    private fun cancelDragArm() {
+        handler.removeCallbacks(dragHoldRunnable)
+        dragArmSource = DragArmSource.NONE
+        dragArmPointerId = MotionEvent.INVALID_POINTER_ID
+        dragArmMaxMove = 0f
+    }
+
+    private fun armDrag(pointerId: Int, x: Float, y: Float, now: Long, source: DragArmSource) {
+        cancelDragArm()
+        dragArmSource = source
+        dragArmPointerId = pointerId
+        dragArmStartTime = now
+        dragArmStartX = x
+        dragArmStartY = y
+        dragArmMaxMove = 0f
+        handler.postDelayed(dragHoldRunnable, DRAG_HOLD_MS)
+        postInvalidateOnAnimation()
+    }
+
     private fun flashLabel(label: String, persist: Boolean = false) {
         handler.removeCallbacks(clearLabelRunnable)
         gestureLabel = label
@@ -242,9 +284,12 @@ class TrackpadView @JvmOverloads constructor(
         }
     }
 
-    private fun beginDrag() {
+    private fun beginDrag(holderId: Int) {
         if (isDragging) return
+        cancelDragArm()
         isDragging = true
+        dragHolderPointerId = holderId
+        gestureConsumed = true
         borderPaint.color = accentColor
         triggerHaptic(HapticFeedbackConstants.LONG_PRESS)
         listener?.onDragStart()
@@ -254,6 +299,7 @@ class TrackpadView @JvmOverloads constructor(
     private fun endDrag() {
         if (!isDragging) return
         isDragging = false
+        dragHolderPointerId = MotionEvent.INVALID_POINTER_ID
         borderPaint.color = borderColor
         listener?.onDragEnd()
         gestureLabel = null
@@ -266,13 +312,38 @@ class TrackpadView @JvmOverloads constructor(
         canvas.drawRoundRect(bounds, cornerRadius, cornerRadius, bgPaint)
         canvas.drawRoundRect(bounds, cornerRadius, cornerRadius, borderPaint)
 
-        // Subtle Magic Pad touch indicators under active fingertips
-        val baseRadius = if (isDragging) 24f * density else 18f * density
-        fingerFillPaint.alpha = if (isDragging) 64 else 36
-        fingerRingPaint.alpha = if (isDragging) 190 else 110
-        for (finger in activeFingers.values) {
-            canvas.drawCircle(finger.x, finger.y, baseRadius, fingerFillPaint)
-            canvas.drawCircle(finger.x, finger.y, baseRadius, fingerRingPaint)
+        // Draw fingertip indicators, highlighting the exact finger arming or holding drag
+        val now = System.currentTimeMillis()
+        var needsNextFrame = false
+
+        for ((id, finger) in activeFingers) {
+            val isDragHolder = isDragging && id == dragHolderPointerId
+            val isDragArming = !isDragging && id == dragArmPointerId
+
+            val radius = when {
+                isDragHolder -> 26f * density
+                isDragArming -> 24f * density
+                else -> 18f * density
+            }
+
+            fingerFillPaint.alpha = if (isDragHolder) 85 else 36
+            fingerRingPaint.alpha = if (isDragHolder) 220 else 110
+            canvas.drawCircle(finger.x, finger.y, radius, fingerFillPaint)
+            canvas.drawCircle(finger.x, finger.y, radius, fingerRingPaint)
+
+            if (isDragArming) {
+                val progress = ((now - dragArmStartTime).toFloat() / DRAG_HOLD_MS).coerceIn(0f, 1f)
+                dragArcRect.set(
+                    finger.x - radius,
+                    finger.y - radius,
+                    finger.x + radius,
+                    finger.y + radius
+                )
+                canvas.drawArc(dragArcRect, -90f, 360f * progress, false, dragArcPaint)
+                if (progress < 1f) {
+                    needsNextFrame = true
+                }
+            }
         }
 
         val currentLabel = gestureLabel
@@ -286,12 +357,16 @@ class TrackpadView @JvmOverloads constructor(
         } else if (activeFingers.isEmpty()) {
             val title = if (magicPadMode) "Magic Pad" else "Trackpad"
             val hint = if (magicPadMode) {
-                "2-finger tap right-click · scroll & pinch zoom · 3-finger Spaces"
+                "Tap + hold circle to drag · 2-finger tap right-click · scroll & zoom"
             } else {
-                "Tap+Hold drag · 2-finger tap right-click · scroll & zoom"
+                "Tap + hold circle to drag · 2-finger tap right-click · scroll & zoom"
             }
             canvas.drawText(title, width / 2f, height / 2f - 4f * density, labelPaint)
             canvas.drawText(hint, width / 2f, height / 2f + 16f * density, hintPaint)
+        }
+
+        if (needsNextFrame) {
+            postInvalidateOnAnimation()
         }
     }
 
@@ -342,6 +417,34 @@ class TrackpadView @JvmOverloads constructor(
         }
     }
 
+    private fun moveCursorFromPointer(event: MotionEvent, pointerId: Int) {
+        val idx = event.findPointerIndex(pointerId)
+        if (idx < 0) return
+        val x = event.getX(idx)
+        val y = event.getY(idx)
+        val rawDx = x - lastX
+        val rawDy = y - lastY
+        lastX = x
+        lastY = y
+
+        val speed = hypot(rawDx, rawDy)
+        val accel = if (magicPadMode && !isDragging) {
+            1f + (speed / (32f * density)).coerceAtMost(0.85f)
+        } else {
+            1f
+        }
+        accumMoveX += rawDx * sensitivity * accel
+        accumMoveY += rawDy * sensitivity * accel
+
+        val dx = accumMoveX.toInt()
+        val dy = accumMoveY.toInt()
+        if (dx != 0 || dy != 0) {
+            accumMoveX -= dx
+            accumMoveY -= dy
+            listener?.onMove(dx, dy)
+        }
+    }
+
     @SuppressLint("ClickableViewAccessibility")
     override fun onTouchEvent(event: MotionEvent): Boolean {
         val pointerCount = event.pointerCount
@@ -350,12 +453,12 @@ class TrackpadView @JvmOverloads constructor(
         when (event.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
                 stopMomentum()
+                cancelDragArm()
                 pointerOrigins.clear()
                 activeFingers.clear()
 
                 val id = event.getPointerId(0)
                 primaryPointerId = id
-                secondaryTapPointerId = MotionEvent.INVALID_POINTER_ID
                 maxPointerCount = 1
                 lastX = event.x
                 lastY = event.y
@@ -370,23 +473,20 @@ class TrackpadView @JvmOverloads constructor(
                 pointerOrigins[id] = PointerOrigin(event.x, event.y, now)
                 activeFingers[id] = ActiveFinger(event.x, event.y)
 
-                // Double-tap + hold to drag
+                // ONLY arm drag if this touch follows a recent single click (tap -> hold on circle = drag).
+                // Regular touch-and-move NEVER turns into dragging!
                 val sinceTap = now - lastTapTime
                 val distFromTap = hypot(event.x - lastTapX, event.y - lastTapY)
                 if (sinceTap <= DOUBLE_TAP_WINDOW_MS && distFromTap <= doubleTapMaxDistPx) {
                     lastTapTime = 0L
-                    beginDrag()
-                } else {
-                    // Hold-still (360ms) to grab & drag
-                    handler.removeCallbacks(longPressRunnable)
-                    handler.postDelayed(longPressRunnable, LONG_PRESS_DRAG_MS)
+                    armDrag(id, event.x, event.y, now, DragArmSource.AFTER_TAP)
                 }
+
                 invalidate()
                 return true
             }
 
             MotionEvent.ACTION_POINTER_DOWN -> {
-                handler.removeCallbacks(longPressRunnable)
                 val idx = event.actionIndex
                 val id = event.getPointerId(idx)
                 val px = event.getX(idx)
@@ -394,19 +494,27 @@ class TrackpadView @JvmOverloads constructor(
                 pointerOrigins[id] = PointerOrigin(px, py, now)
                 activeFingers[id] = ActiveFinger(px, py)
 
-                if (pointerCount == 2 && primaryHasMoved && !isDragging && twoFingerMode == TwoFingerMode.UNDECIDED) {
-                    // Primary finger was already moving the cursor -> track second finger as potential Left-Click tap!
-                    secondaryTapPointerId = id
-                    secondaryTapDownTime = now
-                    secondaryTapStartX = px
-                    secondaryTapStartY = py
-                    secondaryTapMaxMove = 0f
+                // If drag is already locked by another finger (e.g. thumb holding click),
+                // let the newly placed finger steer the cursor smoothly!
+                if (isDragging) {
+                    if (primaryPointerId == dragHolderPointerId || primaryPointerId == MotionEvent.INVALID_POINTER_ID) {
+                        primaryPointerId = id
+                        lastX = px
+                        lastY = py
+                        accumMoveX = 0f
+                        accumMoveY = 0f
+                    }
+                    invalidate()
+                    return true
+                }
+
+                if (pointerCount == 2 && primaryHasMoved && twoFingerMode == TwoFingerMode.UNDECIDED) {
+                    // Finger 1 was already moving -> Finger 2 is the Left-Click / Hold-to-Drag finger!
+                    // Quick tap on Finger 2 = Left Click; Hold Finger 2 still on its circle = Drag!
+                    armDrag(id, px, py, now, DragArmSource.SECONDARY_CLICK)
                     initTwoFingerTracking(event)
                 } else {
-                    secondaryTapPointerId = MotionEvent.INVALID_POINTER_ID
-                    if (isDragging) {
-                        endDrag()
-                    }
+                    cancelDragArm()
                     if (pointerCount > maxPointerCount) {
                         maxPointerCount = pointerCount
                     }
@@ -423,75 +531,75 @@ class TrackpadView @JvmOverloads constructor(
             MotionEvent.ACTION_MOVE -> {
                 updateActiveFingers(event)
 
-                if (pointerCount == 1 && (maxPointerCount == 1 || isDragging)) {
-                    val idx = event.findPointerIndex(primaryPointerId)
-                    if (idx < 0) return true
-                    val x = event.getX(idx)
-                    val y = event.getY(idx)
-                    val rawDx = x - lastX
-                    val rawDy = y - lastY
-                    lastX = x
-                    lastY = y
-
-                    val origin = pointerOrigins[primaryPointerId]
-                    if (origin != null && origin.maxMoved > tapMaxDistPx) {
-                        primaryHasMoved = true
-                        handler.removeCallbacks(longPressRunnable)
-                    }
-
-                    val speed = hypot(rawDx, rawDy)
-                    val accel = if (magicPadMode) 1f + (speed / (32f * density)).coerceAtMost(0.85f) else 1f
-                    accumMoveX += rawDx * sensitivity * accel
-                    accumMoveY += rawDy * sensitivity * accel
-
-                    val dx = accumMoveX.toInt()
-                    val dy = accumMoveY.toInt()
-                    if (dx != 0 || dy != 0) {
-                        accumMoveX -= dx
-                        accumMoveY -= dy
-                        listener?.onMove(dx, dy)
-                    }
-                } else if (pointerCount == 2) {
-                    // Track how far the secondary tap finger moved (if active)
-                    if (secondaryTapPointerId != MotionEvent.INVALID_POINTER_ID) {
-                        val secIdx = event.findPointerIndex(secondaryTapPointerId)
-                        if (secIdx >= 0) {
-                            val secMove = hypot(
-                                event.getX(secIdx) - secondaryTapStartX,
-                                event.getY(secIdx) - secondaryTapStartY
-                            )
-                            if (secMove > secondaryTapMaxMove) {
-                                secondaryTapMaxMove = secMove
+                // Active drag: whichever non-holder finger (or single holder finger) is designated primary moves the item
+                if (isDragging) {
+                    val moverId = if (pointerCount >= 2 && primaryPointerId != dragHolderPointerId && event.findPointerIndex(primaryPointerId) >= 0) {
+                        primaryPointerId
+                    } else if (pointerCount == 1 && event.findPointerIndex(dragHolderPointerId) >= 0) {
+                        // Single-finger drag (after tap+hold)
+                        dragHolderPointerId
+                    } else {
+                        // Fallback to first non-holder finger if available
+                        var found = MotionEvent.INVALID_POINTER_ID
+                        for (i in 0 until pointerCount) {
+                            val pid = event.getPointerId(i)
+                            if (pid != dragHolderPointerId) {
+                                found = pid
+                                break
                             }
-                            // If secondary finger stays still while primary finger glides briefly, keep cursor moving
-                            if (secMove < multiTapMaxDistPx && (now - secondaryTapDownTime) < SECONDARY_TAP_MAX_DURATION_MS) {
-                                val primIdx = event.findPointerIndex(primaryPointerId)
-                                if (primIdx >= 0) {
-                                    val px = event.getX(primIdx)
-                                    val py = event.getY(primIdx)
-                                    val rawDx = px - lastX
-                                    val rawDy = py - lastY
-                                    lastX = px
-                                    lastY = py
-                                    accumMoveX += rawDx * sensitivity
-                                    accumMoveY += rawDy * sensitivity
-                                    val dx = accumMoveX.toInt()
-                                    val dy = accumMoveY.toInt()
-                                    if (dx != 0 || dy != 0) {
-                                        accumMoveX -= dx
-                                        accumMoveY -= dy
-                                        listener?.onMove(dx, dy)
-                                    }
-                                }
-                                invalidate()
-                                return true
-                            } else {
-                                // Secondary finger moved significantly -> switch to normal 2-finger scroll/pinch
-                                secondaryTapPointerId = MotionEvent.INVALID_POINTER_ID
+                        }
+                        if (found != MotionEvent.INVALID_POINTER_ID) {
+                            if (primaryPointerId != found) {
+                                primaryPointerId = found
+                                val fIdx = event.findPointerIndex(found)
+                                lastX = event.getX(fIdx)
+                                lastY = event.getY(fIdx)
+                            }
+                            found
+                        } else {
+                            dragHolderPointerId
+                        }
+                    }
+                    moveCursorFromPointer(event, moverId)
+                    invalidate()
+                    return true
+                }
+
+                // Check if the finger currently arming drag moved outside the hold circle
+                if (dragArmPointerId != MotionEvent.INVALID_POINTER_ID) {
+                    val armIdx = event.findPointerIndex(dragArmPointerId)
+                    if (armIdx >= 0) {
+                        val moved = hypot(
+                            event.getX(armIdx) - dragArmStartX,
+                            event.getY(armIdx) - dragArmStartY
+                        )
+                        if (moved > dragArmMaxMove) {
+                            dragArmMaxMove = moved
+                        }
+                        if (moved > dragHoldSlopPx) {
+                            val wasSecondary = dragArmSource == DragArmSource.SECONDARY_CLICK
+                            cancelDragArm()
+                            if (wasSecondary && pointerCount == 2) {
+                                // Secondary finger started moving instead of holding -> transition to 2-finger scroll/pinch
                                 maxPointerCount = 2
                                 initTwoFingerTracking(event)
                             }
                         }
+                    }
+                }
+
+                if (pointerCount == 1 && maxPointerCount == 1) {
+                    val origin = pointerOrigins[primaryPointerId]
+                    if (origin != null && origin.maxMoved > tapMaxDistPx) {
+                        primaryHasMoved = true
+                    }
+                    moveCursorFromPointer(event, primaryPointerId)
+                } else if (pointerCount == 2) {
+                    // While finger 2 is arming click/drag on its circle, finger 1 can keep gliding slightly
+                    if (dragArmSource == DragArmSource.SECONDARY_CLICK && dragArmPointerId != MotionEvent.INVALID_POINTER_ID) {
+                        moveCursorFromPointer(event, primaryPointerId)
+                        invalidate()
+                        return true
                     }
 
                     val dist = pointerDist(event)
@@ -573,18 +681,54 @@ class TrackpadView @JvmOverloads constructor(
             MotionEvent.ACTION_POINTER_UP -> {
                 val liftedIdx = event.actionIndex
                 val liftedId = event.getPointerId(liftedIdx)
+                val origin = pointerOrigins[liftedId]
+                if (origin != null) {
+                    val moved = hypot(event.getX(liftedIdx) - origin.startX, event.getY(liftedIdx) - origin.startY)
+                    if (moved > origin.maxMoved) origin.maxMoved = moved
+                }
                 activeFingers.remove(liftedId)
 
-                // Check if the user tapped a second finger while moving the mouse with finger 1 -> Left Click!
-                if (liftedId == secondaryTapPointerId) {
-                    val elapsed = now - secondaryTapDownTime
-                    if (elapsed <= SECONDARY_TAP_MAX_DURATION_MS && secondaryTapMaxMove <= multiTapMaxDistPx) {
+                // If the EXACT finger that holds Left Click (drag) lifts -> release drag immediately!
+                if (isDragging && liftedId == dragHolderPointerId) {
+                    endDrag()
+                    // Keep remaining finger moving smoothly as normal cursor
+                    val nextIdx = if (liftedIdx == 0) 1 else 0
+                    if (nextIdx < pointerCount) {
+                        primaryPointerId = event.getPointerId(nextIdx)
+                        lastX = event.getX(nextIdx)
+                        lastY = event.getY(nextIdx)
+                        maxPointerCount = 1
+                        primaryHasMoved = true
+                    }
+                    invalidate()
+                    return true
+                }
+
+                // If a steering finger lifts while dragHolderPointerId is STILL down -> keep drag locked!
+                if (isDragging && liftedId != dragHolderPointerId) {
+                    if (liftedId == primaryPointerId) {
+                        primaryPointerId = dragHolderPointerId
+                        val holderIdx = event.findPointerIndex(dragHolderPointerId)
+                        if (holderIdx >= 0) {
+                            lastX = event.getX(holderIdx)
+                            lastY = event.getY(holderIdx)
+                        }
+                    }
+                    invalidate()
+                    return true
+                }
+
+                // If the secondary click finger tapped quickly (before drag hold completed) -> Left Click!
+                if (dragArmSource == DragArmSource.SECONDARY_CLICK && liftedId == dragArmPointerId) {
+                    val elapsed = now - dragArmStartTime
+                    val moved = dragArmMaxMove
+                    cancelDragArm()
+                    if (elapsed < DRAG_HOLD_MS && moved <= dragHoldSlopPx) {
                         triggerHaptic(HapticFeedbackConstants.CLOCK_TICK)
                         listener?.onTap()
                         flashLabel("Left Click")
                     }
-                    secondaryTapPointerId = MotionEvent.INVALID_POINTER_ID
-                    // Seamlessly resume cursor movement on the remaining primary finger
+                    // Seamlessly resume cursor movement on primary finger
                     val primIdx = event.findPointerIndex(primaryPointerId)
                     if (primIdx >= 0) {
                         lastX = event.getX(primIdx)
@@ -595,7 +739,10 @@ class TrackpadView @JvmOverloads constructor(
                     return true
                 }
 
-                // If primary pointer lifted early, hand off tracking cleanly
+                if (liftedId == dragArmPointerId) {
+                    cancelDragArm()
+                }
+
                 if (liftedId == primaryPointerId && pointerCount > 1) {
                     val nextIdx = if (liftedIdx == 0) 1 else 0
                     primaryPointerId = event.getPointerId(nextIdx)
@@ -607,7 +754,6 @@ class TrackpadView @JvmOverloads constructor(
             }
 
             MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
-                handler.removeCallbacks(longPressRunnable)
                 val lastId = event.getPointerId(event.actionIndex)
                 val origin = pointerOrigins[lastId]
                 if (origin != null) {
@@ -615,6 +761,11 @@ class TrackpadView @JvmOverloads constructor(
                     if (moved > origin.maxMoved) origin.maxMoved = moved
                 }
                 activeFingers.clear()
+
+                val wasArmingAfterTap = (dragArmSource == DragArmSource.AFTER_TAP && dragArmPointerId == lastId)
+                val armElapsed = now - dragArmStartTime
+                val armMoved = dragArmMaxMove
+                cancelDragArm()
 
                 if (isDragging) {
                     endDrag()
@@ -631,8 +782,15 @@ class TrackpadView @JvmOverloads constructor(
                     }
 
                     if (!gestureConsumed && twoFingerMode == TwoFingerMode.UNDECIDED) {
-                        if (maxPointerCount == 2) {
-                            // Two-finger tap -> Right Click (check EACH finger's own movement, not cross-finger distance!)
+                        if (wasArmingAfterTap && armElapsed < DRAG_HOLD_MS && armMoved <= dragHoldSlopPx) {
+                            // Quick second tap before hold completed -> crisp second Left Click (Double-Click!)
+                            triggerHaptic(HapticFeedbackConstants.CLOCK_TICK)
+                            listener?.onTap()
+                            flashLabel("Left Click")
+                            lastTapTime = now
+                            lastTapX = event.x
+                            lastTapY = event.y
+                        } else if (maxPointerCount == 2) {
                             val allStill = pointerOrigins.values.all { it.maxMoved <= multiTapMaxDistPx }
                             if (elapsed <= MULTI_TAP_MAX_DURATION_MS && allStill) {
                                 triggerHaptic(HapticFeedbackConstants.CLOCK_TICK)
@@ -640,7 +798,6 @@ class TrackpadView @JvmOverloads constructor(
                                 flashLabel("Right Click")
                             }
                         } else if (maxPointerCount == 3 && magicPadMode && threeFingerGestures) {
-                            // Three-finger tap -> Middle Click (open link in new tab on macOS)
                             val allStill = pointerOrigins.values.all { it.maxMoved <= multiTapMaxDistPx }
                             if (elapsed <= MULTI_TAP_MAX_DURATION_MS && allStill) {
                                 triggerHaptic(HapticFeedbackConstants.CLOCK_TICK)
@@ -663,7 +820,6 @@ class TrackpadView @JvmOverloads constructor(
                 }
 
                 primaryPointerId = MotionEvent.INVALID_POINTER_ID
-                secondaryTapPointerId = MotionEvent.INVALID_POINTER_ID
                 maxPointerCount = 0
                 primaryHasMoved = false
                 gestureConsumed = false
